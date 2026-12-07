@@ -893,6 +893,61 @@ def fig_oscilacion():
     fig.savefig(os.path.join(destino, 'bulto_oscilacion.pdf')); plt.close(fig)
 
 
+def fig_zeta():
+    """Figura de la Sección VI (docs/articulo/figuras/rapidez_zeta.pdf), desde el 2026-12-07: la nube de referencia en
+    el plano zeta = sqrt(2J) exp(i(Q - kappa_0 t)) en t = 0, 1, 3 y 10 tau_1, sin autogravedad (mezcla libre exacta de
+    la retícula 400 x 100 en el potencial externo, Q = Q_0 + Omega(J) t) y con Gamma = 0.11 (B2q, variables del potencial
+    de cada instante). El color es la masa por unidad de área, proporcional a la FD porque el mapa conserva áreas."""
+    import matplotlib; matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import LogNorm
+    import reducido as R
+    destino = os.path.join(RAIZ, 'docs', 'articulo', 'figuras')
+    plt.rcParams.update({'font.size': 9})
+    c = R.c_de_L(2.0); kappa = c**-3
+    Jm = R.J_promedio(0.1)                                        # <J> = 1.128 sigma_J
+    Q0, J0, w0 = R.reticula(400, 100, umbral=0.0)[:3]
+    d = np.load(ruta('B2q', 'bulto.npz'), mmap_mode='r'); t = d['t']; w = d['w'].astype(float)
+    tiempos = (0, 1, 3, 10)
+    from scipy.ndimage import gaussian_filter
+    lim, nb = 2.6, 120
+    bins = np.linspace(-lim, lim, nb + 1); area = (bins[1] - bins[0])**2
+    def mapa(J, Q, tt, pesos):
+        # sin los puntos de peso menor que 1e-7 del mayor, como en las corridas recortadas; suavizado de una franja
+        m = pesos >= 1e-7*pesos.max()
+        z = np.sqrt(2*J[m]/Jm)*np.exp(1j*(Q[m] - kappa*tt))
+        h = np.histogram2d(z.real, z.imag, bins=(bins, bins), weights=pesos[m])[0]/pesos.sum()/area
+        return gaussian_filter(h, 0.7)
+    filas = []
+    for k in tiempos:
+        tt = k*TAU1
+        filas.append(mapa(J0, Q0 + (J0 + c)**-3*tt, tt, w0))
+    filas2 = []
+    for k in tiempos:
+        i = int(np.argmin(np.abs(t - k*TAU1)))
+        filas2.append(mapa(np.asarray(d['J'][i], float), np.asarray(d['Q'][i], float), t[i], w))
+    vmax = max(h.max() for h in filas + filas2)
+    norma = LogNorm(vmin=1e-3*vmax, vmax=vmax)
+    fig, ax = plt.subplots(2, 4, figsize=(7.2, 3.9), layout='constrained', sharex=True, sharey=True)
+    for fila, (mapas, nombre) in enumerate(((filas, 'no self-gravity'), (filas2, r'$\Gamma = 0.11$'))):
+        for col, (h, k) in enumerate(zip(mapas, tiempos)):
+            a = ax[fila, col]
+            im = a.pcolormesh(bins, bins, np.where(h > 1e-3*vmax, h, np.nan).T, cmap='magma_r', norm=norma, rasterized=True)
+            a.plot(0, 0, '+', color='#0072B2', ms=6, mew=0.9)
+            a.set_aspect('equal'); a.set_xlim(-lim, lim); a.set_ylim(-lim, lim); a.tick_params(labelsize=6.5)
+            if fila == 0:
+                a.set_title(f'$t = {k}\\tau_1$' if k else '$t = 0$', fontsize=8.5)
+            if col == 0:
+                a.set_ylabel(nombre + '\n' + r'Im $\zeta/\langle J\rangle^{1/2}$', fontsize=8)
+            if fila == 1:
+                a.set_xlabel(r'Re $\zeta/\langle J\rangle^{1/2}$', fontsize=8)
+    fig.colorbar(im, ax=ax, label='mass per unit area (relative)', shrink=0.8, pad=0.02)
+    fig.savefig(os.path.join(destino, 'rapidez_zeta.pdf'), dpi=220); plt.close(fig)
+    for k, h0, h1 in zip(tiempos, filas, filas2):
+        r = np.hypot(*np.meshgrid(0.5*(bins[1:] + bins[:-1]), 0.5*(bins[1:] + bins[:-1])))
+        print(f't = {k} tau_1: masa con |zeta| < 0.5 <J>^(1/2): libre {(h0*area)[r < 0.5].sum():.4f}, Gamma = 0.11 {(h1*area)[r < 0.5].sum():.4f}')
+
+
 def tablas():
     """Escribe las tablas de la Sección 6 del artículo (docs/articulo/tab_estado.tex, tab_cruce.tex y
     tab_familias.tex) e imprime las cifras del texto que no están en ellas: las pruebas de resolución de la
@@ -1077,7 +1132,7 @@ def videos(solo=None, procesos=4):
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('paso', choices=['preparar', 'correr', 'analizar', 'figuras', 'videos', 'transicion', 'estado', 'articulo',
-                                     'fig_oscilacion',
+                                     'fig_oscilacion', 'fig_zeta',
                                      'tablas'])
     ap.add_argument('--solo', nargs='*')
     a = ap.parse_args()
