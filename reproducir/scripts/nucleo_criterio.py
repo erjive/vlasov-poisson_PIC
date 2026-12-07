@@ -356,6 +356,11 @@ BR_CAPA = np.arange(0.5, 60.0001, 0.02)        # radios para dM/dr
 _CAPA = {}
 
 
+# Ventana de dM/dr en la cáscara: la separación Delta r = 0.1 de la malla radial de las corridas, sin escala física
+# (2026-11-29).
+VENTANA_CAPA = 0.1
+
+
 def _max_dMdr(r, w, K):
     """Mayor valor de dM/dr (por unidad de masa) promediado en una ventana de K celdas, y el radio donde ocurre."""
     c = np.concatenate([[0.0], np.cumsum(np.histogram(r, BR_CAPA, weights=w)[0])])/w.sum()
@@ -377,8 +382,8 @@ def _capa_libre(n, t, marcos, K):
 
 
 def capa(solo=None):
-    """La cáscara en el espacio físico: mayor valor instantáneo de dM/dr, promediado en una ventana de ancho a = (2 J_*/kappa)^(1/2)
-    (el semieje radial de la elipse del núcleo) y luego en t >= 20 tau_1, frente al de la mezcla libre exacta de la misma retícula.
+    """La cáscara en el espacio físico: mayor valor instantáneo de dM/dr, promediado en una ventana de ancho VENTANA_CAPA (la
+    separación de la malla radial; hasta el 2026-11-28 era el semieje radial de la elipse del núcleo) y luego en t >= 20 tau_1, frente al de la mezcla libre exacta de la misma retícula.
     Se guarda en criterio/capa.npz: M, Gamma, F_c/Fhat_max, dM/dr de la corrida y de la mezcla libre, su cociente, radio del máximo
     y radio de la órbita circular."""
     os.makedirs(SAL, exist_ok=True)
@@ -390,7 +395,7 @@ def capa(solo=None):
         t, tau = np.asarray(mapa(n, 't')), B.banda(n)[3]
         w = np.asarray(mapa(n, 'w'), float); R = mapa(n, 'R')
         marcos = np.where(t >= 20*tau)[0][::5]
-        K = max(1, int(round(ejes(n, 0.05)[0]/0.02)))
+        K = int(round(VENTANA_CAPA/0.02))          # hasta el 2026-11-28: el semieje a de la elipse (J_* = 0.05 sigma_J)
         a = np.mean([_max_dMdr(np.asarray(R[m], float), w, K) for m in marcos], axis=0)
         b = _capa_libre(n, t, marcos, K)
         R0 = 5.742 if pot(n) == 'isocrono' else 4.0
@@ -540,10 +545,40 @@ def figuras(solo=None):
               f'tardío inferior {q[:, 2].min():.3f}-{q[:, 2].max():.3f}, superior {q[:, 3].min():.3f}-{q[:, 3].max():.3f}')
 
 
+def articulo(solo=None):
+    """Figura de la Sección V.D del artículo (docs/articulo/figuras/bulto_nucleo.pdf): F_c (bulto.densidad_central, como las
+    tablas) y la masa en exceso m_ex (bulto.exceso) de la familia de referencia en la retícula 400 x 100, de M_gas/M = 0.01 a
+    0.024. Hasta el 2026-11-28 el panel (b) mostraba m_c con la banda de la mezcla libre; desde el 2026-12-06 la figura
+    tiene solo m_ex (F_c se imprime, y está en las tablas y en bulto_transicion.pdf)."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    se = ['B2q', 'B011', 'B012', 'B013', 'B014', 'B015q', 'B016', 'B017', 'B018', 'B019', 'B02q', 'B021', 'B022', 'B023', 'B024']
+    M = np.array([B.info[n]['a0'] for n in se])
+    Fc = np.array([B.densidad_central(n) for n in se])
+    mex = np.array([float(B.exceso(n)['mex']) for n in se])
+    g = np.array([B.gamma(n) for n in se])/M
+    assert np.ptp(g) < 1e-6*g.mean(), g                  # Gamma = g M_gas/M en toda la familia
+    g = g.mean()
+    for n, m, f, c in zip(se, M, Fc, mex):
+        print(f'{n:6} M = {m:.3f}  Gamma = {g*m:.3f}  F_c/F_max = {f:.3g}  m_ex = {c:.4f}')
+    plt.rcParams.update({'font.size': 9})
+    fig, a = plt.subplots(figsize=(3.6, 2.8), layout='constrained')
+    a.plot(M, mex, 'o-', color='k', ms=3.5, lw=1)
+    a.set_ylabel('$m_{ex}$'); a.set_ylim(-0.005, 0.105)
+    a.set_xlabel('$M_{gas}/M$'); a.grid(alpha=0.25); a.tick_params(labelsize=7.5)
+    s2 = a.secondary_xaxis('top', functions=(lambda x: g*x, lambda y: y/g))
+    s2.set_xlabel(r'$\Gamma$', fontsize=8.5); s2.tick_params(labelsize=7.5)
+    destino = os.path.join(B.RAIZ, 'docs', 'articulo', 'figuras', 'bulto_nucleo.pdf')
+    fig.savefig(destino); plt.close(fig)
+    print('figura en', destino)
+
+
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('paso', choices=['nulo', 'perfil', 'oscilacion', 'halo', 'central', 'centrado', 'capa', 'figuras'])
+    ap.add_argument('paso', choices=['nulo', 'perfil', 'oscilacion', 'halo', 'central', 'centrado', 'capa', 'figuras',
+                                     'articulo'])
     ap.add_argument('--solo', nargs='*')
     a = ap.parse_args()
     {'nulo': nulo, 'perfil': perfil, 'oscilacion': oscilacion, 'halo': halo, 'central': central, 'centrado': centrado, 'capa': capa,
-     'figuras': figuras}[a.paso](a.solo)
+     'figuras': figuras, 'articulo': articulo}[a.paso](a.solo)

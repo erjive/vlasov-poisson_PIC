@@ -455,6 +455,88 @@ def campo_particulas(n):
 # Estado tardío junto a la órbita circular (Sección 6 de las notas). Franjas de J/sigma_J del perfil.
 XPERFIL = (0, 0.0125, 0.025, 0.05, 0.1, 0.2, 0.4, 0.7, 1.0, 1.5, 2.0, 3.0)
 VENTANAS = ((1, 2), (2, 4), (4, 7), (7, 10), (10, 15), (15, 20), (20, 1e9))
+# Anchura de las franjas de J de la masa en exceso, en unidades de sigma_J: la separación 6/400 de las filas de la retícula
+# más gruesa (N_J = 400). Las franjas empiezan en J = 0, así que cada una contiene filas enteras de todas las retículas
+# (N_J = 400, 800 y 3200) y sin autogravedad la masa en exceso es exactamente cero. Es una resolución, no una escala: con
+# el doble de anchura m_ex cambia a lo más 2 % desde M_gas/M = 0.016 (2026-11-29).
+FRANJA = 0.015
+
+
+def exceso(n):
+    """Masa del gas por encima de la mayor densidad de un gas mezclado a acción fija, sin escala libre (2026-11-29; sustituye
+    a la elipse de acción J_* = 0.05 sigma_J de nucleo). Con las acciones del potencial del instante se toma la masa en
+    franjas de J de anchura FRANJA sigma_J, se promedia en t >= 20 tau_1 con una instantánea de cada cinco (las mismas que
+    rho_c y m_c) y se suma el exceso de cada franja sobre la masa que tendría con la densidad Fbar_max, en el intervalo
+    conexo de franjas con exceso que contiene la de mayor exceso (las franjas sueltas con exceso son ruido de la retícula;
+    aportan a lo más 0.0012 y, si se incluyen, meten gas mezclado en la oscilación del núcleo). Se guarda en
+    <n>/exceso.npz:
+      x       bordes inferiores de las franjas, en unidades de sigma_J (la última recoge J > 6 sigma_J);
+      perfil  masa de cada franja, fracción del total, media tardía;
+      mex     masa en exceso en ese intervalo, fracción del total; mex_total, sumando todas las franjas con exceso;
+      sel     franjas del intervalo (la región del núcleo en J);
+      rc, dr  radio medio y ancho rms, en cada instante, de las partículas cuya acción está en esas franjas en la última
+              instantánea: la oscilación del núcleo (vacíos si no hay exceso); rc20 y rc10, lo mismo con las partículas
+              que están en esas franjas en t = 20 y 10 tau_1, para comprobar la selección;
+      msel    masa de las partículas de rc, fracción del total."""
+    sal = ruta(n, 'exceso.npz')
+    if os.path.exists(sal):
+        return np.load(sal)
+    d = np.load(ruta(n, 'bulto.npz'))
+    t, w = d['t'], d['w'].astype(float)
+    J, R = d['J'], d['R']
+    W = w.sum()
+    sj, tau = parametro(n, 'sr', 0.1), banda(n)[3]
+    n0max = np.exp(-1.0)/(sj*np.sqrt(np.pi)/4)            # máximo de la masa por unidad de J del dato inicial
+    tarde = np.where(t >= 20*tau)[0][::5]
+    x = np.append(np.arange(401)*FRANJA, np.inf)
+    H = np.mean([np.histogram(J[m].astype(float)/sj, bins=x, weights=w)[0] for m in tarde], axis=0)/W
+    exc = H[:-1] - n0max*FRANJA*sj
+    sel = np.zeros(len(exc), bool)
+    if (exc > 0).any():
+        a = b = int(np.argmax(exc))
+        while a > 0 and exc[a - 1] > 0:
+            a -= 1
+        while b < len(exc) - 1 and exc[b + 1] > 0:
+            b += 1
+        sel[a:b + 1] = True
+
+    def seguir(m):
+        """Radio medio y ancho rms en cada instante de las partículas que están en la región del núcleo en la instantánea m."""
+        k = np.searchsorted(x, J[m].astype(float)/sj, side='right') - 1
+        part = (k < len(sel)) & sel[np.minimum(k, len(sel) - 1)]
+        ms = w[part]
+        if ms.sum() == 0:
+            return np.zeros(0), np.zeros(0), 0.0
+        rc = (R[:, part].astype(float) @ ms)/ms.sum()
+        dr = np.sqrt((((R[:, part].astype(float) - rc[:, None])**2) @ ms)/ms.sum())
+        return rc, dr, ms.sum()/W
+
+    rc, dr, msel = seguir(len(t) - 1)
+    rc20 = seguir(int(np.argmin(np.abs(t - 20*tau))))[0]
+    rc10 = seguir(int(np.argmin(np.abs(t - 10*tau))))[0]
+    np.savez(sal, t=t, x=x[:-2], perfil=H, mex=float(exc[sel].sum()), mex_total=float(exc[exc > 0].sum()), sel=sel,
+             rc=rc, dr=dr, msel=msel, rc20=rc20, rc10=rc10)
+    return np.load(sal)
+
+
+def oscilacion_nucleo(rc, t, tau):
+    """Envolvente a_c de la oscilación radial del radio medio rc del núcleo (desviación de su media en una ventana de +-45),
+    su primer mínimo local en 2-30 tau_1 (el menor valor en +-2 tau_1; sin mínimo local, el menor valor hasta 30 tau_1) y
+    cuándo, y su rango en t >= 25 tau_1."""
+    k = int(round(45/(t[1] - t[0])))
+    media = np.array([rc[max(0, i - k):i + k + 1].mean() for i in range(len(t))])
+    env = envolvente(np.abs(rc - media), t)
+    i = None
+    for a in np.arange(2, 30, 0.5):
+        z = (t >= a*tau) & (t < (a + 2)*tau)
+        k = int(np.argmin(np.where(z, env, np.inf)))
+        if env[k] <= env[(t >= t[k] - 2*tau) & (t <= t[k] + 2*tau)].min():
+            i = k
+            break
+    if i is None:
+        i = int(np.argmin(np.where((t >= 2*tau) & (t <= 30*tau), env, np.inf)))
+    return dict(env=env, media=media, acmin=env[i], tmin=t[i]/tau, ac_lo=env[t >= 25*tau].min(),
+                ac_hi=env[t >= 25*tau].max())
 
 
 def nucleo(n):
@@ -580,8 +662,8 @@ def articulo():
     plt.rcParams.update({'font.size': 9})
     # 1. Espacio de fases (r, p_r) de tres nubes con N_Q = 100: se mezcla (B2q), deja un núcleo en
     #    reposo (B02q) y deja un núcleo que oscila (B4q). La última columna amplía el entorno del
-    #    máximo de densidad en la última instantánea.
-    from matplotlib.patches import Ellipse
+    #    núcleo en la última instantánea (centro de masa de las partículas de la región con exceso de
+    #    exceso), o el de la órbita circular si no hay núcleo. Sin la elipse desde el 2026-11-29.
     R0, kap = 5.742, (0.5*(2.0 + np.sqrt(8.0)))**-3        # órbita circular y su frecuencia (L = 2)
     fig = plt.figure(figsize=(7.2, 4.9), layout='constrained')
     gs = fig.add_gridspec(3, 5)
@@ -607,14 +689,17 @@ def articulo():
                 a.set_ylabel('$p_r$')
                 a.text(0.97, 0.95, f'$\\Gamma={gam:.2f}$', transform=a.transAxes, fontsize=7, va='top', ha='right')
             a.plot(R0, 0, '+', color='#0072B2', ms=5, mew=0.8)     # la órbita circular
-        nu = nucleo(n)
-        if nu['rho_p'] > 1.5:                              # hay núcleo: se amplía su entorno
-            r0, p0 = nu['centro']
+        ex = exceso(n)
+        if ex['mex'] > 0.01:                               # hay núcleo: se amplía su entorno
+            sj = parametro(n, 'sr', 0.1)
+            k = np.searchsorted(np.append(ex['x'], 6.0), d['J'][-1].astype(float)/sj, side='right') - 1
+            part = (k < len(ex['sel'])) & ex['sel'][np.minimum(k, len(ex['sel']) - 1)]
+            ww = d['w'][part].astype(float)
+            r0, p0 = np.average(R[-1][part], weights=ww), np.average(P[-1][part], weights=ww)
         else:                                              # no lo hay: el entorno de la órbita circular
             r0, p0 = float(R[-1][np.argmin(d['J'][-1])]), 0.0
         a = fig.add_subplot(gs[i, 4])
         a.scatter(R[-1][orden], P[-1][orden], c=c[orden], s=1.5, cmap='magma_r', vmin=-4, vmax=0, lw=0, rasterized=True)
-        a.add_patch(Ellipse((r0, p0), 2*np.sqrt(0.01/kap), 2*np.sqrt(0.01*kap), fill=False, ec='#0072B2', lw=0.8))   # J_* = 0.05 s_J
         a.plot(R0, 0, '+', color='#0072B2', ms=6, mew=0.9)
         a.set_xlim(r0 - 1.2, r0 + 1.2); a.set_ylim(p0 - 0.08, p0 + 0.08)
         a.tick_params(labelsize=6); a.yaxis.tick_right()
@@ -653,7 +738,7 @@ def articulo():
     for a, l in zip(ax, 'ab'):
         a.text(0.97, 0.95, f'({l})', transform=a.transAxes, ha='right', va='top')
     fig.savefig(os.path.join(destino, 'bulto_series.pdf')); plt.close(fig)
-    # 3. Estado tardío: perfil de densidad promediada en ángulo junto a la órbita circular, con J_* y 0.2 sigma_J.
+    # 3. Estado tardío: perfil de densidad promediada en ángulo junto a la órbita circular.
     from scipy.special import ive
     fig, a = plt.subplots(figsize=(4.8, 3.3), layout='constrained')
     xs = np.geomspace(1e-2, 3, 200)
@@ -667,38 +752,35 @@ def articulo():
                  ls='--' if n == 'B0' else '-', label='no self-gravity' if n == 'B0' else f'$\\Gamma={gam:.2f}$')
     a.axhline(1, color='k', lw=0.6, ls=':'); a.axhline(1/ive(0, 50.0), color='k', lw=0.6, ls=':')
     a.text(2.8, 1.15, '$\\hat{F}_{max}$', fontsize=7, ha='right'); a.text(2.8, 20.5, '$F_{max}$', fontsize=7, ha='right')
-    for x, et in ((0.05, '$J_*$'), (0.2, '$0.2\\,\\sigma_J$')):
-        a.axvline(x, color='0.45', lw=0.6, ls='--'); a.text(x*1.06, 22, et, fontsize=7, color='0.3', va='top')
     a.set_xlim(5e-3, 3); a.set_ylim(1e-3, 40); a.grid(alpha=0.3)
-    a.set_xlabel('$J/\\sigma_J$'); a.set_ylabel('angle-averaged DF$/\\hat{F}_{max}$')
+    a.set_xlabel('$J/\\sigma_J$'); a.set_ylabel('$\\hat{F}/\\hat{F}_{max}$')
     a.legend(fontsize=6.5, frameon=False, loc='lower right')
     fig.savefig(os.path.join(destino, 'bulto_estado.pdf')); plt.close(fig)
-    # 4. Cambio con la masa, todas las familias: |h_1| medio en 10 <= t/tau_1 <= 20, densidad central y m_c, frente a Gamma en
-    # escala logarítmica. Los segmentos de (a) son los intervalos de la tabla de familias. La corrida sin autogravedad (Gamma = 0)
+    # 4. Cambio con la masa, todas las familias: |h_1| medio en 10 <= t/tau_1 <= 20 y masa en exceso m_ex
+    # (desde el 2026-11-29; antes m_c), frente a Gamma en escala logarítmica (m_ex en escala lineal: vale cero sin núcleo).
+    # Hasta el 2026-12-06 había un panel central con F_c, que repetía el inicio de m_ex y confundía a Gamma grande. Los segmentos de (a) son los intervalos de la tabla de familias. La corrida sin autogravedad (Gamma = 0)
     # no cabe en el eje.
     estilos = [('o', 'k'), ('v', '#0072B2'), ('^', '#009E73'), ('s', '#E69F00'), ('D', '#CC79A7'), ('*', '#D55E00')]
-    fig, ax = plt.subplots(1, 3, figsize=(7.4, 3.0), layout='constrained')
+    fig, ax = plt.subplots(1, 2, figsize=(6.0, 3.0), layout='constrained')
     filas = []
     for (nombre, base, conv), (mk, col) in zip(FAMILIAS, estilos):
         bs = [n for n in base if info[n]['sg']]
         x = [gamma(n) for n in bs]
         xc = [gamma(n) for n in conv]
-        for a, fun in zip(ax, (h1_ventana, densidad_central, lambda n: float(nucleo(n)['mnuc']))):
-            a.loglog(x, [fun(n) for n in bs], mk, color=col, ms=5 if mk == '*' else 3.5, label=nombre, ls='-', lw=0.5)
+        for a, fun in zip(ax, (h1_ventana, lambda n: float(exceso(n)['mex']))):
+            a.plot(x, [fun(n) for n in bs], mk, color=col, ms=5 if mk == '*' else 3.5, label=nombre, ls='-', lw=0.5)
             if conv:
-                a.loglog(xc, [fun(n) for n in conv], mk, color=col, mfc='none', ms=4.5, mew=0.6, ls='none',
-                         label='finer lattices')
+                a.plot(xc, [fun(n) for n in conv], mk, color=col, mfc='none', ms=4.5, mew=0.6, ls='none',
+                       label='finer lattices')
         filas += [(n, m, h1_ventana(n)) for n, m in zip(base + conv, [gamma(n) for n in base] + xc)]
     for i, ((_, _, p, q), (_, col)) in enumerate(zip(CRUCE_FAMILIAS, estilos)):
         y = 5e-5*1.7**i
         ax[0].plot([gamma(p), gamma(q)], [y, y], color=col, lw=2.2, solid_capstyle='butt')
     ax[0].set_ylabel('$|h_1|/h_0$ for $10\\leq t/\\tau_1\\leq 20$'); ax[0].set_ylim(3e-5, 2)
-    ax[1].set_ylabel('central density$/\\hat{F}_{max}$'); ax[1].set_ylim(5e-4, 40)
-    ax[1].axhline(1, color='k', lw=0.6, ls=':')
-    ax[2].set_ylabel('$m_c$ for $t\\geq 20\\tau_1$'); ax[2].set_ylim(0.02, 1.0)
-    ax[2].axhspan(0.039, 0.060, color='0.86', lw=0, zorder=0)
-    ax[2].text(4.3, 0.064, 'free mixing', ha='right', va='bottom', fontsize=6.5, color='0.3')
-    for a, l in zip(ax, 'abc'):
+    ax[1].set_ylabel('$m_{ex}$ for $t\\geq 20\\tau_1$'); ax[1].set_ylim(-0.02, 0.7)
+    ax[0].set_yscale('log')
+    for a, l in zip(ax, 'ab'):
+        a.set_xscale('log')
         a.set_xlabel('$\\Gamma$'); a.set_xlim(0.008, 5); a.grid(alpha=0.3); a.tick_params(labelsize=7)
         a.set_title(f'({l})', loc='left', fontsize=9)
     ax[0].legend(fontsize=5.6, loc='upper left', frameon=False)
@@ -734,24 +816,19 @@ def medidas_articulo(n):
     mu >= 0.47 la envolvente tiene un segundo mínimo de valor parecido, así que el mínimo global salta de uno a
     otro entre retículas; el primero no."""
     d = nucleo(n); t = d['t']; tau = banda(n)[3]
-    k = int(round(45/(t[1] - t[0])))
-    media = np.array([d['rc'][max(0, i - k):i + k + 1].mean() for i in range(len(t))])
-    env = envolvente(np.abs(d['rc'] - media), t)
-    i = None
-    for a in np.arange(2, 30, 0.5):                 # primer mínimo local: el menor valor en +-2 tau_1
-        z = (t >= a*tau) & (t < (a + 2)*tau)
-        k = int(np.argmin(np.where(z, env, np.inf)))
-        if env[k] <= env[(t >= t[k] - 2*tau) & (t <= t[k] + 2*tau)].min():
-            i = k
-            break
-    if i is None:                                   # sin mínimo local: decae hasta el final; el menor valor
-        i = int(np.argmin(np.where((t >= 2*tau) & (t <= 30*tau), env, np.inf)))
+    ex = exceso(n)
     tc, Dc = campo_particulas(n)
     amp = amplitudes(n)
-    return dict(mu=mu_pasiva(n), gamma=gamma(n), h1=h1_ventana(n), m02=d['m02'][t >= 20*tau].mean(),
-                rho_c=densidad_central(n), mc=float(d['mnuc']), rho_p=float(d['rho_p']), a12=amp[0], a20=amp[-1],
-                D=Dc[(tc >= 10*tau) & (tc <= 20*tau)].mean(), acmin=env[i], tmin=t[i]/tau,
-                ac_lo=env[t >= 25*tau].min(), ac_hi=env[t >= 25*tau].max(), t=t/tau, env=env, rc=d['rc'] - media)
+    M = dict(mu=mu_pasiva(n), gamma=gamma(n), h1=h1_ventana(n), m02=d['m02'][t >= 20*tau].mean(),
+             rho_c=densidad_central(n), mc=float(d['mnuc']), rho_p=float(d['rho_p']), mex=float(ex['mex']), a12=amp[0],
+             a20=amp[-1], D=Dc[(tc >= 10*tau) & (tc <= 20*tau)].mean(), t=t/tau)
+    # Oscilación del núcleo: las partículas que al final están en las franjas con exceso (exceso). Sin exceso no hay núcleo
+    # que seguir. Hasta el 2026-11-29 se usaban las de la elipse de nucleo.
+    if len(ex['rc']) == 0:
+        return dict(M, acmin=np.nan, tmin=np.nan, ac_lo=np.nan, ac_hi=np.nan, env=None, rc=None)
+    o = oscilacion_nucleo(ex['rc'], t, tau)
+    return dict(M, acmin=o['acmin'], tmin=o['tmin'], ac_lo=o['ac_lo'], ac_hi=o['ac_hi'], env=o['env'],
+                rc=ex['rc'] - o['media'])
 
 
 def _sci(x):
@@ -776,8 +853,8 @@ def _macro(nombre, archivo, filas):
 ESTADO = [('B0', 0), ('B1', 0.001), ('B2q', 0.01), ('B015', 0.015), ('B02q', 0.02), ('B025h', 0.025), ('B3', 0.03),
           ('B04', 0.04), ('B05', 0.05), ('B07', 0.07), ('B4q', 0.1), ('B5', 0.3)]
 CRUCE = [('B02q', 0.02), ('B021', 0.021), ('B022', 0.022), ('B023', 0.023), ('B024', 0.024), ('B025h', 0.025)]
-# Filas que se publican. Para M_gas/M < 0.015 la elipse de m_c no está sobre el pico central (nucleo_criterio.py), así que
-# ni m_c ni a_c describen un núcleo y la tabla deja el guion.
+# Filas que se publican. Desde el 2026-11-29 la masa del núcleo es la masa en exceso m_ex (exceso), que vale cero sin
+# núcleo; a_c sigue a las partículas de la región con exceso y la tabla deja el guion donde no la hay.
 FILAS_ESTADO = [('B0', 0), ('B1', 0.001), ('B2q', 0.01), ('B015q', 0.015), ('B02q', 0.02), ('B025h', 0.025), ('B3', 0.03),
                 ('B05', 0.05), ('B4q', 0.1), ('B5', 0.3)]
 FILAS_CRUCE = [('B2q', 0.01), ('B012', 0.012), ('B014', 0.014), ('B015q', 0.015), ('B016', 0.016), ('B018', 0.018),
@@ -788,25 +865,50 @@ CRUCE_FAMILIAS = [('isochrone', r'$\sigma_Q = \sigma_J = 0.1$', 'B02q', 'B025h')
                   ('Kepler', r'$\sigma_Q = \sigma_J = 0.1$', 'K_0.02', 'K_0.04')]
 
 
+def fig_oscilacion():
+    """Figura de la Sección V.D (docs/articulo/figuras/bulto_oscilacion.pdf), desde el 2026-12-06: amplitud a_c(t) de la
+    oscilación radial del núcleo (oscilacion_nucleo, con las partículas que al final están en el intervalo [J1, J2] de
+    m_ex) para las masas con núcleo de la Tabla II; el punto marca el primer mínimo. Sustituye las dos columnas de a_c que
+    tenía esa tabla."""
+    import matplotlib; matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    destino = os.path.join(RAIZ, 'docs', 'articulo', 'figuras')
+    plt.rcParams.update({'font.size': 9})
+    sel = [(n, m) for n, m in FILAS_CRUCE if m in (0.015, 0.018, 0.02, 0.022, 0.025)]   # 0.016 y 0.024 se confunden con sus vecinas
+    tonos = plt.get_cmap('viridis')(np.linspace(0.0, 0.85, len(sel)))
+    fig, a = plt.subplots(figsize=(4.8, 3.2), layout='constrained')
+    for (n, m), c in zip(sel, tonos):
+        e = exceso(n); tau = banda(n)[3]
+        o = oscilacion_nucleo(e['rc'], e['t'], tau)
+        x = e['t']/tau
+        z = x >= 1
+        a.semilogy(x[z], o['env'][z], color=c, lw=1.1, label=f'${m:g}$')
+        if o['tmin'] < 29.9:
+            a.plot(o['tmin'], o['acmin'], 'o', color=c, ms=4, mec='k', mew=0.5)
+        print(f'{n:6} M = {m:g}  primer mínimo {o["tmin"]:.1f} tau_1 (a_c = {o["acmin"]:.4f}),  t >= 25 tau_1: '
+              f'{o["ac_lo"]:.3f}-{o["ac_hi"]:.3f}')
+    a.set_xlim(0, 30); a.set_ylim(3e-3, 1)
+    a.set_xlabel('$t/\\tau_1$'); a.set_ylabel('$a_c$'); a.grid(alpha=0.3); a.tick_params(labelsize=7.5)
+    a.legend(title='$M_{gas}/M$', fontsize=7, title_fontsize=7.5, frameon=False, loc='lower left')
+    fig.savefig(os.path.join(destino, 'bulto_oscilacion.pdf')); plt.close(fig)
+
+
 def tablas():
     """Escribe las tablas de la Sección 6 del artículo (docs/articulo/tab_estado.tex, tab_cruce.tex y
     tab_familias.tex) e imprime las cifras del texto que no están en ellas: las pruebas de resolución de la
-    cuarta tanda a mu = 0.43 y 0.48 y el salto de fase de la oscilación del núcleo en su mínimo."""
+    cuarta tanda a mu = 0.43 y 0.48 y el salto de fase de la oscilación del núcleo en su mínimo. Desde el 2026-12-06
+    el artículo no usa tab_familias.tex (la Tabla III se quitó; sus intervalos son los segmentos de bulto_transicion.pdf)."""
     from scipy.signal import hilbert
     filas = []
     for n, m in FILAS_ESTADO:
         M = medidas_articulo(n)
-        mc = f'${M["mc"]:.3f}$' if m >= 0.015 else '--'
-        filas.append(f'${m:g}$ & ${M["gamma"]:.2f}$ & {_sci(M["h1"])} & ${M["m02"]:.3f}$ & {_sci(M["rho_c"])} & {mc} \\\\')
+        filas.append(f'${m:g}$ & ${M["gamma"]:.2f}$ & {_sci(M["h1"])} & ${M["m02"]:.3f}$ & {_sci(M["rho_c"])} & '
+                     f'{_mex(M["mex"])} \\\\')
     _macro('TabEstado', 'tab_estado.tex', filas)
     filas = []
     for n, m in FILAS_CRUCE:
         M = medidas_articulo(n)
-        if m >= 0.015:
-            tm = '$>30$' if M['tmin'] >= 29.9 else f'${M["tmin"]:.0f}$'
-            nuc = f'${M["mc"]:.3f}$ & {tm} & ${M["ac_lo"]:.2g}$--${M["ac_hi"]:.2g}$'
-        else:
-            nuc = '-- & -- & --'
+        nuc = _mex(M['mex'])          # sin las columnas de a_c desde el 2026-12-06: están en bulto_oscilacion.pdf
         filas.append(f'${m:g}$ & ${M["gamma"]:.2f}$ & {_sci(M["h1"])} & {_sci(M["D"])} & {_sci(M["rho_c"])} & {nuc} \\\\')
     _macro('TabCruce', 'tab_cruce.tex', filas)
     filas = []
@@ -825,7 +927,7 @@ def tablas():
     for n in ('B02', 'B02q', 'B02j', 'B02t', 'B02r', 'B02h', 'B025', 'B025j', 'B025t', 'B025r', 'B025h'):
         if os.path.exists(ruta(n, 'nucleo.npz')) or os.path.exists(ruta(n, 'bulto.npz')):
             M = medidas_articulo(n)
-            print(f'  {n:6} mu {M["mu"]:.3f}  |h1| {M["h1"]:.3e}  m_c {M["mc"]:.3f}  D {M["D"]:.2e}  a_c mín {M["acmin"]:.4f} '
+            print(f'  {n:6} mu {M["mu"]:.3f}  |h1| {M["h1"]:.3e}  m_ex {M["mex"]:.4f}  F_c {M["rho_c"]:.2f}  D {M["D"]:.2e}  a_c mín {M["acmin"]:.4f} '
                   f'({M["tmin"]:.1f})  tarde {M["ac_lo"]:.3f}-{M["ac_hi"]:.3f}')
     print('\nFase de la oscilación del núcleo antes y después del mínimo (señal analítica de r_c - media).')
     for n in ('B02q', 'B02h', 'B02j'):
@@ -836,11 +938,11 @@ def tablas():
         salto = np.angle(np.exp(1j*(np.polyval(p2, M['tmin']) - np.polyval(p1, M['tmin']))))
         print(f'  {n:5} mínimo en {M["tmin"]:.1f} tau_1; frecuencia antes {p1[0]/TAU1:.5f} y después {p2[0]/TAU1:.5f};'
               f' salto de fase {salto/np.pi:+.2f} pi')
-    print('\nm_c de las otras familias con Gamma >= 0.27 frente a la familia de referencia al mismo Gamma (interpolación'
-          '\nlineal), y Gamma al que la referencia alcanza ese m_c (Sección 5E).')
+    print('\nm_ex de las otras familias con Gamma >= 0.27 frente a la familia de referencia al mismo Gamma (interpolación'
+          '\nlineal), y Gamma al que la referencia alcanza ese m_ex (Sección 5E).')
     from scipy.special import i0e
     ref = [n for n, m in ESTADO if n != 'B0'] + [n for n, m in CRUCE if n not in dict(ESTADO)]
-    g_r, mc_r = np.array(sorted((gamma(n), float(nucleo(n)['mnuc'])) for n in ref)).T
+    g_r, mc_r = np.array(sorted((gamma(n), float(exceso(n)['mex'])) for n in ref)).T
     k = (g_r >= 0.2) & (g_r <= 1.2)                          # tramo en que m_c crece con Gamma
     for nombre, base, conv in FAMILIAS:
         if 'B0' in base:
@@ -848,12 +950,16 @@ def tablas():
         for n in base:
             g = gamma(n)
             if g >= 0.27:
-                mc = float(nucleo(n)['mnuc']); mr = np.interp(g, g_r, mc_r)
-                print(f'  {nombre:28} {n:10} Gamma {g:.3f}  m_c {mc:.3f}  referencia {mr:.3f}  cociente {mc/mr:.2f}'
+                mc = float(exceso(n)['mex']); mr = np.interp(g, g_r, mc_r)
+                print(f'  {nombre:28} {n:10} Gamma {g:.3f}  m_ex {mc:.3f}  referencia {mr:.3f}  cociente {mc/mr:.2f}'
                       f'  Gamma equivalente {np.interp(mc, mc_r[k], g_r[k]):.3f}')
-    m_mix = 0.2/(np.e*np.sqrt(np.pi))
     for sq in (0.1, 0.2, 0.4):
-        print(f'  cota de Liouville para s_Q = {sq}: m_c <= m_mix F_max/Fhat_max = {m_mix/i0e(1/(2*sq*sq)):.3f}')
+        print(f'  F_max/Fhat_max para s_Q = {sq}: {1/i0e(1/(2*sq*sq)):.2f}')
+
+
+def _mex(x):
+    """m_ex en las tablas: cero exacto sin exceso."""
+    return '$0$' if x == 0 else (f'${x:.4f}$' if x < 0.01 else f'${x:.3f}$')
 
 
 def colores(w):
@@ -971,6 +1077,7 @@ def videos(solo=None, procesos=4):
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('paso', choices=['preparar', 'correr', 'analizar', 'figuras', 'videos', 'transicion', 'estado', 'articulo',
+                                     'fig_oscilacion',
                                      'tablas'])
     ap.add_argument('--solo', nargs='*')
     a = ap.parse_args()

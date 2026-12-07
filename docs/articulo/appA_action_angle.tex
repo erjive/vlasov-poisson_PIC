@@ -12,13 +12,13 @@ r_m := \frac{r_1 + r_2}{2},\quad r_a := \frac{r_2 - r_1}{2},\qquad
 -\frac{\pi}{2}\leq \theta\leq \frac{\pi}{2}.
 \label{Eq:ThetaSubstitution}
 \end{equation}
-Since for a non-circular orbit the zeros of the function $E - V_L$ at the turning points are simple, one has $E - V_L(r) = r_a^2\cos^2\theta\, u(\theta)$ with a smooth and positive function $u$, and it follows that
+Since for a non-circular orbit the zeros of the function $E - V_L$ at the turning points are simple, one has $E - V_L(r) = r_a^2\cos^2\theta\, u(\theta)$ with a smooth and positive function $u$\newtext{, namely $u = [E - V_L(r)]/[(r - r_1)(r_2 - r)]$, since $(r - r_1)(r_2 - r) = r_a^2\cos^2\theta$}, and it follows that
 \begin{equation}
 A(E,L) = 2r_a^2\int\limits_{-\pi/2}^{\pi/2} \cos^2\theta\,\sqrt{2u(\theta)}\, d\theta,\qquad
 T(E,L) = 2\int\limits_{-\pi/2}^{\pi/2} \frac{d\theta}{\sqrt{2u(\theta)}}.
 \label{Eq:ATSmooth}
 \end{equation}
-Both integrands are smooth, and we evaluate the integrals with a Gauss-Legendre rule with $64$ nodes. The angle variable is obtained in the same way from
+\newtext{The original integrands are singular because the factor $E - V_L$ vanishes at the turning points. The substitution extracts this factor exactly as $r_a^2\cos^2\theta$, and its square root $r_a\cos\theta$ combines with $dr = r_a\cos\theta\, d\theta$ into the factors $r_a^2\cos^2\theta$ and $1$ of Eq.~(\ref{Eq:ATSmooth}). The square root which remains is the one of $u$, which is positive on the whole interval, including its endpoints, so that it is as smooth as $V_L$.} Both integrands are smooth, and we evaluate the integrals with a Gauss-Legendre rule with $64$ nodes. The angle variable is obtained in the same way from
 \begin{equation}
 Q = \frac{2\pi}{T(E,L)}\int\limits_{-\pi/2}^{\theta(r)} \frac{d\theta'}{\sqrt{2u(\theta')}},\qquad
 \theta(r) := \arcsin\left( \frac{r - r_m}{r_a} \right),
