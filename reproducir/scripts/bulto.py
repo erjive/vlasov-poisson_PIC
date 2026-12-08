@@ -26,6 +26,12 @@ warnings.filterwarnings('ignore', category=RuntimeWarning)
 from demo_eta import envolvente, norma, metadatos, RAIZ, EXE, FIGDIR, VIDDIR
 
 BASE = os.path.join(EXE, 'demo_eta', 'bulto')
+# Desde el 2026-12-08 las imágenes del espacio de fases del artículo (bulto_fase.pdf y rapidez_zeta.pdf) usan corridas de
+# VlasovPoisson_PIC_sp con el mismo dato que B2q, B02q y B4q y más partículas: retícula 3200 x 200 recortada a 124 384
+# (tanda "imagenes" de reproducir/scripts/nube_L.py, en el cluster). ruta() las busca en ese repositorio.
+SP = os.path.join(os.environ.get('VP_PIC_SP', os.path.join(os.path.dirname(RAIZ), 'VlasovPoisson_PIC_sp')),
+                  'exe', 'rep', '12_nube')
+IMAGEN = {'B2q': 'I_M010', 'B02q': 'I_M020', 'B4q': 'I_M100'}
 PARDIR = os.path.join(RAIZ, 'reproducir', 'corridas', '12_demo_eta')
 PLANTILLA = os.path.join(RAIZ, 'reproducir', 'corridas', '09_autogravedad', 'sg__long_a0_1e-2.par')
 TFIN, DT, SALIDA = 10000, 0.05, 200
@@ -202,6 +208,8 @@ def dato_isocrono(n, reticula=None):
 
 
 def ruta(*p):
+    if p and p[0] in IMAGEN.values():
+        return os.path.join(SP, *p)
     return os.path.join(BASE, *p)
 
 
@@ -651,24 +659,23 @@ def estado(solo=None):
     print(open(ruta('estado.txt')).read())
 
 
-def articulo():
-    """Figuras de la Sección 6 de las notas, en docs/articulo/figuras/: bulto_fase.pdf (espacio de
-    fases de B2q, B02q y B4q), bulto_series.pdf (|h_1| y fluctuación del potencial de la familia de
-    referencia), bulto_estado.pdf (perfil de densidad junto a la órbita circular y oscilación del
-    núcleo) y bulto_transicion.pdf (|h_1| tardío y densidad máxima frente a mu, todas las familias)."""
+def fig_fase():
+    """Fig. 2 del artículo (docs/articulo/figuras/bulto_fase.pdf): espacio de fases (r, p_r) de tres nubes de la familia
+    de referencia: se mezcla (B2q), deja un núcleo en reposo (B02q) y deja un núcleo que oscila (B4q). Desde el
+    2026-12-08, con las corridas de IMAGEN (el mismo dato en la retícula 3200 x 200, 124 384 partículas, en lugar de
+    400 x 100). La última columna amplía el entorno del núcleo en la última instantánea (centro de masa de las
+    partículas de la región con exceso de exceso), o el de la órbita circular si no hay núcleo. Sin la elipse desde el
+    2026-11-29."""
     import matplotlib; matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     destino = os.path.join(RAIZ, 'docs', 'articulo', 'figuras')
     plt.rcParams.update({'font.size': 9})
-    # 1. Espacio de fases (r, p_r) de tres nubes con N_Q = 100: se mezcla (B2q), deja un núcleo en
-    #    reposo (B02q) y deja un núcleo que oscila (B4q). La última columna amplía el entorno del
-    #    núcleo en la última instantánea (centro de masa de las partículas de la región con exceso de
-    #    exceso), o el de la órbita circular si no hay núcleo. Sin la elipse desde el 2026-11-29.
     R0, kap = 5.742, (0.5*(2.0 + np.sqrt(8.0)))**-3        # órbita circular y su frecuencia (L = 2)
     fig = plt.figure(figsize=(7.2, 4.9), layout='constrained')
     gs = fig.add_gridspec(3, 5)
     for i, n in enumerate(('B2q', 'B02q', 'B4q')):
-        d = np.load(ruta(n, 'bulto.npz')); t = d['t']; c = colores(d['w']); orden = np.argsort(c)
+        d = np.load(ruta(IMAGEN[n], 'bulto.npz')); t = d['t']; c = colores(d['w']); orden = np.argsort(c)
+        print(f'{n}: {IMAGEN[n]}, {len(c)} partículas, Gamma = {gamma(n):.2f}')
         R, P = d['R'], d['P']
         gam = gamma(n)
         for k, x in enumerate((0, 0.5*TAU1, 3*TAU1, t[-1])):
@@ -689,13 +696,14 @@ def articulo():
                 a.set_ylabel('$p_r$')
                 a.text(0.97, 0.95, f'$\\Gamma={gam:.2f}$', transform=a.transAxes, fontsize=7, va='top', ha='right')
             a.plot(R0, 0, '+', color='#0072B2', ms=5, mew=0.8)     # la órbita circular
-        ex = exceso(n)
+        ex = exceso(IMAGEN[n])
         if ex['mex'] > 0.01:                               # hay núcleo: se amplía su entorno
             sj = parametro(n, 'sr', 0.1)
             k = np.searchsorted(np.append(ex['x'], 6.0), d['J'][-1].astype(float)/sj, side='right') - 1
             part = (k < len(ex['sel'])) & ex['sel'][np.minimum(k, len(ex['sel']) - 1)]
             ww = d['w'][part].astype(float)
             r0, p0 = np.average(R[-1][part], weights=ww), np.average(P[-1][part], weights=ww)
+            print(f'  núcleo: m_ex = {float(ex["mex"]):.3f}, centro final (r, p_r) = ({r0:.2f}, {p0:.3f})')
         else:                                              # no lo hay: el entorno de la órbita circular
             r0, p0 = float(R[-1][np.argmin(d['J'][-1])]), 0.0
         a = fig.add_subplot(gs[i, 4])
@@ -709,6 +717,18 @@ def articulo():
             a.set_xlabel('$r$')
     fig.colorbar(sc, ax=fig.axes, label='$\\log_{10}$ of the relative mass', shrink=0.7, pad=0.06)
     fig.savefig(os.path.join(destino, 'bulto_fase.pdf'), dpi=220); plt.close(fig)
+
+
+def articulo():
+    """Figuras de la Sección 6 de las notas, en docs/articulo/figuras/: bulto_fase.pdf (fig_fase), bulto_series.pdf
+    (|h_1| y fluctuación del potencial de la familia de referencia), bulto_estado.pdf (fig_estado) y bulto_transicion.pdf
+    (|h_1| tardío y densidad máxima frente a mu, todas las familias)."""
+    import matplotlib; matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    destino = os.path.join(RAIZ, 'docs', 'articulo', 'figuras')
+    plt.rcParams.update({'font.size': 9})
+    # 1. Espacio de fases (r, p_r) de tres nubes.
+    fig_fase()
     # 2. |h_1| y fluctuación del potencial propio, cinco masas de la familia de referencia (la mejor retícula de cada una).
     sel = ['B1', 'B2q', 'B02q', 'B025h', 'B4q']
     gams = {n: gamma(n) for n in sel}
@@ -909,8 +929,10 @@ def fig_estado():
 def fig_zeta():
     """Figura de la Sección VI (docs/articulo/figuras/rapidez_zeta.pdf), desde el 2026-12-07: la nube de referencia en
     el plano zeta = sqrt(2J) exp(i(Q - kappa_0 t)) en t = 0, 1, 3 y 10 tau_1, sin autogravedad (mezcla libre exacta de
-    la retícula 400 x 100 en el potencial externo, Q = Q_0 + Omega(J) t) y con Gamma = 0.11 (B2q, variables del potencial
-    de cada instante). El color es la masa por unidad de área, proporcional a la FD porque el mapa conserva áreas."""
+    las mismas partículas en el potencial externo, Q = Q_0 + Omega(J) t) y con Gamma = 0.11 (variables del potencial
+    de cada instante). El color es la masa por unidad de área, proporcional a la FD porque el mapa conserva áreas.
+    Desde el 2026-12-08 con I_M010 (el dato de B2q en la retícula 3200 x 200, 124 384 partículas; ver IMAGEN) en lugar
+    de B2q (400 x 100), y 160 franjas por eje como rapidez_formas.pdf (colas.zeta_formas)."""
     import matplotlib; matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     from matplotlib.colors import LogNorm
@@ -919,11 +941,12 @@ def fig_zeta():
     plt.rcParams.update({'font.size': 9})
     c = R.c_de_L(2.0); kappa = c**-3
     Jm = R.J_promedio(0.1)                                        # <J> = 1.128 sigma_J
-    Q0, J0, w0 = R.reticula(400, 100, umbral=0.0)[:3]
-    d = np.load(ruta('B2q', 'bulto.npz'), mmap_mode='r'); t = d['t']; w = d['w'].astype(float)
+    Q0, J0, w0 = R.reticula(3200, 200)[:3]
+    d = np.load(ruta(IMAGEN['B2q'], 'bulto.npz'), mmap_mode='r'); t = d['t']; w = d['w'].astype(float)
+    assert len(w) == len(w0) and np.allclose(w/w.sum(), w0/w0.sum(), rtol=1e-6)
     tiempos = (0, 1, 3, 10)
     from scipy.ndimage import gaussian_filter
-    lim, nb = 2.6, 120
+    lim, nb = 2.6, 160
     bins = np.linspace(-lim, lim, nb + 1); area = (bins[1] - bins[0])**2
     def mapa(J, Q, tt, pesos):
         # sin los puntos de peso menor que 1e-7 del mayor, como en las corridas recortadas; suavizado de una franja
@@ -1145,7 +1168,7 @@ def videos(solo=None, procesos=4):
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('paso', choices=['preparar', 'correr', 'analizar', 'figuras', 'videos', 'transicion', 'estado', 'articulo',
-                                     'fig_oscilacion', 'fig_zeta', 'fig_estado',
+                                     'fig_oscilacion', 'fig_zeta', 'fig_estado', 'fig_fase',
                                      'tablas'])
     ap.add_argument('--solo', nargs='*')
     a = ap.parse_args()
