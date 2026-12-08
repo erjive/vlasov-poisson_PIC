@@ -880,10 +880,11 @@ def fig_oscilacion():
 def fig_estado():
     """Fig. 4 del artículo (docs/articulo/figuras/bulto_estado.pdf): promedio en ángulo de la FD a tiempos largos,
     Fhat(J)/Fhat_max, media en t >= 20 tau_1, de cinco masas de la familia de referencia y de la corrida sin autogravedad.
-    Desde el 2026-12-08 con J en escala lineal (en escala logarítmica no se veía J = 0) y con las franjas de exceso()
-    (0.015 sigma_J, alineadas con las filas de la retícula de 400 filas: sin autogravedad cada franja tiene una fila y el
-    perfil no oscila), las mismas con que se calcula m_ex, sueltas en J < 0.09 sigma_J y de seis en seis más afuera para
-    quitar el ruido de partículas. Antes, las franjas XPERFIL de nucleo()."""
+    Desde el 2026-12-08 en escala lineal en los dos ejes (en escala logarítmica no se veía J = 0), con un recuadro para
+    J < 0.15 sigma_J, donde el núcleo pasa de Fhat_max hasta cerca de F_max. Franjas de exceso() (0.015 sigma_J, alineadas
+    con las filas de la retícula de 400 filas: sin autogravedad cada franja tiene una fila y el perfil no oscila), las
+    mismas con que se calcula m_ex, sueltas en J < 0.09 sigma_J y de seis en seis más afuera para quitar el ruido de
+    partículas. Antes, log-log con las franjas XPERFIL de nucleo()."""
     import matplotlib; matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     from scipy.special import ive
@@ -891,10 +892,13 @@ def fig_estado():
     plt.rcParams.update({'font.size': 9})
     cmap = plt.get_cmap('viridis')
     fig, a = plt.subplots(figsize=(4.8, 3.3), layout='constrained')
+    b = a.inset_axes([0.56, 0.47, 0.42, 0.5])
     xs = np.linspace(0, 3, 601)
-    a.semilogy(xs, xs**2*np.exp(1 - xs**2), color='0.6', lw=2.5, label='initial')
+    for eje in (a, b):
+        eje.plot(xs, xs**2*np.exp(1 - xs**2), color='0.6', lw=2.5, label='initial')
     perfiles = ('B2q', 'B015q', 'B02q', 'B3', 'B05')
     tonos = dict(zip(perfiles, cmap(np.linspace(0.08, 0.86, len(perfiles)))))
+    fmax = 1/ive(0, 50.0)
     for n in ('B0',) + perfiles:
         ex = exceso(n); gam = gamma(n); sj = parametro(n, 'sr', 0.1)
         n0max = np.exp(-1.0)/(sj*np.sqrt(np.pi)/4)            # como en exceso(): Fhat_max en masa por unidad de J
@@ -902,13 +906,22 @@ def fig_estado():
         g = np.r_[np.arange(7), np.arange(12, 201, 6)]
         m = np.add.reduceat(ex['perfil'][:200], g[:-1])
         y = m/(np.diff(g)*n0max*FRANJA*sj)
-        a.semilogy(0.5*(g[1:] + g[:-1])*FRANJA, y, lw=1.0, color='k' if n == 'B0' else tonos[n], ls='--' if n == 'B0' else '-',
-                   label='no self-gravity' if n == 'B0' else f'$\\Gamma={gam:.2f}$')
-    a.axhline(1, color='k', lw=0.6, ls=':'); a.axhline(1/ive(0, 50.0), color='k', lw=0.6, ls=':')
-    a.text(2.95, 1.15, '$\\hat{F}_{max}$', fontsize=7, ha='right'); a.text(2.95, 20.5, '$F_{max}$', fontsize=7, ha='right')
-    a.set_xlim(0, 3); a.set_ylim(1e-3, 40); a.grid(alpha=0.3)
+        x = 0.5*(g[1:] + g[:-1])*FRANJA
+        estilo = dict(color='k' if n == 'B0' else tonos[n], ls='--' if n == 'B0' else '-')
+        a.plot(x, y, lw=1.0, label='no self-gravity' if n == 'B0' else f'$\\Gamma={gam:.2f}$', **estilo)
+        b.plot(x, y, lw=1.0, marker='o', ms=2.0, **estilo)
+    for eje in (a, b):
+        eje.axhline(1, color='k', lw=0.6, ls=':'); eje.grid(alpha=0.3)
+    b.axhline(fmax, color='k', lw=0.6, ls=':')
+    a.text(0.6, 1.04, '$\\hat{F}_{max}$', fontsize=7)
+    b.text(0.147, fmax + 0.6, '$F_{max}$', fontsize=6.5, ha='right', va='bottom')
+    b.text(0.147, 1.6, '$\\hat{F}_{max}$', fontsize=6.5, ha='right', va='bottom')
+    a.set_xlim(0, 3); a.set_ylim(0, 2.0)
+    b.set_xlim(0, 0.15); b.set_ylim(0, 22); b.tick_params(labelsize=6)
+    b.set_xlabel('$J/\\sigma_J$', fontsize=6.5, labelpad=1)
+    b.set_xticks([0, 0.05, 0.1, 0.15]); b.set_xticklabels(['0', '0.05', '0.1', '0.15'])
     a.set_xlabel('$J/\\sigma_J$'); a.set_ylabel('$\\hat{F}/\\hat{F}_{max}$')
-    a.legend(fontsize=6.5, frameon=False, loc='lower center')
+    a.legend(fontsize=6.5, frameon=False, loc='upper left', bbox_to_anchor=(0.06, 1.0))
     fig.savefig(os.path.join(destino, 'bulto_estado.pdf')); plt.close(fig)
 
 
