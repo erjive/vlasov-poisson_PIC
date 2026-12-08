@@ -739,23 +739,7 @@ def articulo():
         a.text(0.97, 0.95, f'({l})', transform=a.transAxes, ha='right', va='top')
     fig.savefig(os.path.join(destino, 'bulto_series.pdf')); plt.close(fig)
     # 3. Estado tardío: perfil de densidad promediada en ángulo junto a la órbita circular.
-    from scipy.special import ive
-    fig, a = plt.subplots(figsize=(4.8, 3.3), layout='constrained')
-    xs = np.geomspace(1e-2, 3, 200)
-    a.loglog(xs, xs**2*np.exp(1 - xs**2), color='0.6', lw=2.5, label='initial')
-    perfiles = ('B2q', 'B015q', 'B02q', 'B3', 'B05')
-    tonos = dict(zip(perfiles, cmap(np.linspace(0.08, 0.86, len(perfiles)))))
-    for n in ('B0',) + perfiles:
-        d = nucleo(n); gam = gamma(n)
-        xc = 0.5*(d['x'][1:] + d['x'][:-1])
-        a.loglog(xc, d['perfil'], marker='o', ms=2.5, lw=1.0, color='k' if n == 'B0' else tonos[n],
-                 ls='--' if n == 'B0' else '-', label='no self-gravity' if n == 'B0' else f'$\\Gamma={gam:.2f}$')
-    a.axhline(1, color='k', lw=0.6, ls=':'); a.axhline(1/ive(0, 50.0), color='k', lw=0.6, ls=':')
-    a.text(2.8, 1.15, '$\\hat{F}_{max}$', fontsize=7, ha='right'); a.text(2.8, 20.5, '$F_{max}$', fontsize=7, ha='right')
-    a.set_xlim(5e-3, 3); a.set_ylim(1e-3, 40); a.grid(alpha=0.3)
-    a.set_xlabel('$J/\\sigma_J$'); a.set_ylabel('$\\hat{F}/\\hat{F}_{max}$')
-    a.legend(fontsize=6.5, frameon=False, loc='lower right')
-    fig.savefig(os.path.join(destino, 'bulto_estado.pdf')); plt.close(fig)
+    fig_estado()
     # 4. Cambio con la masa, todas las familias: |h_1| medio en 10 <= t/tau_1 <= 20 y masa en exceso m_ex
     # (desde el 2026-11-29; antes m_c), frente a Gamma en escala logarítmica (m_ex en escala lineal: vale cero sin núcleo).
     # Hasta el 2026-12-06 había un panel central con F_c, que repetía el inicio de m_ex y confundía a Gamma grande. Los segmentos de (a) son los intervalos de la tabla de familias. La corrida sin autogravedad (Gamma = 0)
@@ -891,6 +875,41 @@ def fig_oscilacion():
     a.set_xlabel('$t/\\tau_1$'); a.set_ylabel('$a_c$'); a.grid(alpha=0.3); a.tick_params(labelsize=7.5)
     a.legend(title='$M_{gas}/M$', fontsize=7, title_fontsize=7.5, frameon=False, loc='lower left')
     fig.savefig(os.path.join(destino, 'bulto_oscilacion.pdf')); plt.close(fig)
+
+
+def fig_estado():
+    """Fig. 4 del artículo (docs/articulo/figuras/bulto_estado.pdf): promedio en ángulo de la FD a tiempos largos,
+    Fhat(J)/Fhat_max, media en t >= 20 tau_1, de cinco masas de la familia de referencia y de la corrida sin autogravedad.
+    Desde el 2026-12-08 con J en escala lineal (en escala logarítmica no se veía J = 0) y con las franjas de exceso()
+    (0.015 sigma_J, alineadas con las filas de la retícula de 400 filas: sin autogravedad cada franja tiene una fila y el
+    perfil no oscila), las mismas con que se calcula m_ex, sueltas en J < 0.09 sigma_J y de seis en seis más afuera para
+    quitar el ruido de partículas. Antes, las franjas XPERFIL de nucleo()."""
+    import matplotlib; matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from scipy.special import ive
+    destino = os.path.join(RAIZ, 'docs', 'articulo', 'figuras')
+    plt.rcParams.update({'font.size': 9})
+    cmap = plt.get_cmap('viridis')
+    fig, a = plt.subplots(figsize=(4.8, 3.3), layout='constrained')
+    xs = np.linspace(0, 3, 601)
+    a.semilogy(xs, xs**2*np.exp(1 - xs**2), color='0.6', lw=2.5, label='initial')
+    perfiles = ('B2q', 'B015q', 'B02q', 'B3', 'B05')
+    tonos = dict(zip(perfiles, cmap(np.linspace(0.08, 0.86, len(perfiles)))))
+    for n in ('B0',) + perfiles:
+        ex = exceso(n); gam = gamma(n); sj = parametro(n, 'sr', 0.1)
+        n0max = np.exp(-1.0)/(sj*np.sqrt(np.pi)/4)            # como en exceso(): Fhat_max en masa por unidad de J
+        # franjas sueltas en J < 0.09 sigma_J, donde está el núcleo; más afuera, de seis en seis (0.09 sigma_J)
+        g = np.r_[np.arange(7), np.arange(12, 201, 6)]
+        m = np.add.reduceat(ex['perfil'][:200], g[:-1])
+        y = m/(np.diff(g)*n0max*FRANJA*sj)
+        a.semilogy(0.5*(g[1:] + g[:-1])*FRANJA, y, lw=1.0, color='k' if n == 'B0' else tonos[n], ls='--' if n == 'B0' else '-',
+                   label='no self-gravity' if n == 'B0' else f'$\\Gamma={gam:.2f}$')
+    a.axhline(1, color='k', lw=0.6, ls=':'); a.axhline(1/ive(0, 50.0), color='k', lw=0.6, ls=':')
+    a.text(2.95, 1.15, '$\\hat{F}_{max}$', fontsize=7, ha='right'); a.text(2.95, 20.5, '$F_{max}$', fontsize=7, ha='right')
+    a.set_xlim(0, 3); a.set_ylim(1e-3, 40); a.grid(alpha=0.3)
+    a.set_xlabel('$J/\\sigma_J$'); a.set_ylabel('$\\hat{F}/\\hat{F}_{max}$')
+    a.legend(fontsize=6.5, frameon=False, loc='lower center')
+    fig.savefig(os.path.join(destino, 'bulto_estado.pdf')); plt.close(fig)
 
 
 def fig_zeta():
@@ -1132,7 +1151,7 @@ def videos(solo=None, procesos=4):
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('paso', choices=['preparar', 'correr', 'analizar', 'figuras', 'videos', 'transicion', 'estado', 'articulo',
-                                     'fig_oscilacion', 'fig_zeta',
+                                     'fig_oscilacion', 'fig_zeta', 'fig_estado',
                                      'tablas'])
     ap.add_argument('--solo', nargs='*')
     a = ap.parse_args()
