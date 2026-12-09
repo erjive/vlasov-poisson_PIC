@@ -22,7 +22,8 @@ autogravedad daría t^-3.5 para el potencial.
     python3 colas.py articulo   tabla (docs/articulo/tab_colas.tex), figura (docs/articulo/figuras/colas_alta.pdf) y
                                 cifras de la sección del artículo sobre la rapidez de la mezcla (Sec:Rates)
     python3 colas.py zeta_formas   las cuatro formas con Gamma ~ 0.1 en el plano zeta, con y sin autogravedad
-                                (docs/articulo/figuras/rapidez_formas.pdf; necesita los bulto.npz de las corridas H_*_100)
+                                (docs/articulo/figuras/rapidez_formas.pdf; necesita los bulto.npz de H_p4_100,
+                                H_h05_100, H2_anillo_100 y H2_meseta_100)
 
 No corre simulaciones: lee exe/demo_eta/bulto (este repositorio) y exe/rep/12_nube de VlasovPoisson_PIC_sp.
 """
@@ -531,18 +532,22 @@ def articulo():
 
 def zeta_formas():
     """Figura de la Sección VI (docs/articulo/figuras/rapidez_formas.pdf), desde el 2026-12-08: las cuatro formas de la FD
-    distintas de la nube de referencia, con Gamma ~ 0.1 (corridas H_*_100 de VlasovPoisson_PIC_sp, 3200 x 100), en el plano
-    zeta = sqrt(2J) exp(i(Q - kappa_0 t)) en unidades de <J>^(1/2) de cada forma. Columnas: t = 0, y 3 y 10 tau_1 (el de cada
-    forma) sin autogravedad (mezcla exacta de las mismas partículas en el potencial externo, Q = Q_0 + Omega(J) t) y con ella
-    (variables del potencial de cada instante). El color es la masa por unidad de área relativa al máximo de cada fila.
-    Necesita los bulto.npz de esas corridas (8.9 GB con H2_p2_100; reproducir/cluster/traer.sh -g). Imprime la masa con J
-    por debajo del borde interior del dato (borde_inicial) en cada panel."""
+    distintas de la nube de referencia, con Gamma ~ 0.1 (corridas de VlasovPoisson_PIC_sp: H_p4_100 y H_h05_100 en 3200 x 100;
+    desde el 2026-12-09, H2_anillo_100 y H2_meseta_100 en 6400 x 200, con la masa y el tiempo final de H_anillo_100 y
+    H_meseta_100, porque en 3200 x 100 se veían granulados a 10 tau_1), en el plano zeta = sqrt(2J) exp(i(Q - kappa_0 t))
+    en unidades de <J>^(1/2) de cada forma. Columnas: t = 0, y 3 y 10 tau_1 (el de cada forma) sin autogravedad (mezcla
+    exacta de las mismas partículas en el potencial externo, Q = Q_0 + Omega(J) t) y con ella (variables del potencial de
+    cada instante). El color es la masa por unidad de área relativa al máximo de cada fila. Necesita los bulto.npz de esas
+    corridas (9.1 GB). Imprime la masa con J por debajo del borde interior del dato (borde_inicial) en cada panel."""
     import matplotlib; matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     from matplotlib.colors import LogNorm
     from scipy.ndimage import gaussian_filter
     formas = ('p4', 'h05', 'anillo', 'meseta')
+    # Gamma de cada forma: el de H_<forma>_100 (H2_anillo_100 y H2_meseta_100 tienen la misma masa).
     corrida = {f: dict((n, g) for g, n in ALTA[f])[f'H_{f}_100'] for f in formas}
+    reticula = {'p4': ('H_p4_100', 3200, 100), 'h05': ('H_h05_100', 3200, 100),
+                'anillo': ('H2_anillo_100', 6400, 200), 'meseta': ('H2_meseta_100', 6400, 200)}
     c = R.c_de_L(L0); kappa = c**-3
     lim, nb = 2.6, 160
     bins = np.linspace(-lim, lim, nb + 1); area = (bins[1] - bins[0])**2
@@ -552,8 +557,8 @@ def zeta_formas():
         return gaussian_filter(h, 0.7)
     filas, rotulos = [], []
     for f in formas:
-        n = f'H_{f}_100'; pf = F.TODAS[f][0]; jm = R.J_promedio(SJ, pf)
-        Q0, J0, w0 = R.reticula(3200, 100, sj=SJ, sq=SQ, perfil=pf)[:3]
+        (n, nj, nq), pf = reticula[f], F.TODAS[f][0]; jm = R.J_promedio(SJ, pf)
+        Q0, J0, w0 = R.reticula(nj, nq, sj=SJ, sq=SQ, perfil=pf)[:3]
         d = np.load(os.path.join(SP, n, 'bulto.npz'))
         t, w = d['t'], d['w'].astype(float)
         assert len(w) == len(Q0) and np.allclose(w/w.sum(), w0/w0.sum(), rtol=1e-6), n
@@ -571,6 +576,7 @@ def zeta_formas():
         print(f'{n}: Gamma = {corrida[f]:.3f}, tau_1 = {tau:.0f}, {len(w)} partículas, J_e = {je:.3f}; '
               f'sin autogravedad {w0[J0 < je].sum()/w0.sum():.4f}; ' + ', '.join(linea))
         filas.append(fila); rotulos.append(f'{ROTULO[f]}\n$\\Gamma = {corrida[f]:.2f}$')
+        del d, Js, Qs, J, Q                              # el bulto.npz del anillo pesa 4.5 GB
     titulos = ('$t = 0$', r'$3\tau_1$, no self-gravity', r'$3\tau_1$, self-gravity',
                r'$10\tau_1$, no self-gravity', r'$10\tau_1$, self-gravity')
     norma = LogNorm(vmin=1e-3, vmax=1.0)
