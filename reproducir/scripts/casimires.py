@@ -480,11 +480,18 @@ def figura_origen():
           f'{m[parte][j0[parte] < jm].sum()/W:.3f}; <J0> = {(m[parte]*j0[parte]).sum()/W/jm:.2f} <J>; '
           f'<F>/F_max = {(m[parte]**2).sum()/W/m.max():.3f} (nube {(m*m).sum()/m.max():.3f}); '
           f'área de las celdas / área de la región = {parte.sum()*A/area:.3f}')
+    # Celdas de una columna de la retícula en Q (no hay partículas entre columnas, así que es la resolución del dato) y de
+    # 0.01 sigma_J en J (unas cinco filas). Se muestran las celdas en las que el dato inicial pasa de 0.01 F_max o hay gas
+    # del núcleo. (Hasta el 2026-12-10 las celdas eran de 0.1 sigma_J en J y la figura se veía pixelada.)
     dq = 2*np.pi/RETICULA['I_'][1]
-    qb, jb = np.arange(-14, 15)*dq, np.arange(0, 2.71, 0.1)*SJ
+    qb, jb = np.arange(-14, 15)*dq, np.arange(0, 2.7001, 0.01)*SJ
     H = np.histogram2d(q0, j0, bins=(qb, jb), weights=m)[0]
     K = np.histogram2d(q0[parte], j0[parte], bins=(qb, jb), weights=m[parte])[0]
-    frac = np.where(H > 1e-4, K/np.where(H > 0, H, 1), np.nan)
+    qc, jc = np.meshgrid(0.5*(qb[1:] + qb[:-1]), 0.5*(jb[1:] + jb[:-1]), indexing='ij')
+    Fc = np.exp(-np.sin(0.5*qc)**2/SQ**2)*(jc/SJ)**2*np.exp(1 - (jc/SJ)**2)
+    frac = np.where(((Fc > 0.01) | (K > 0)) & (H > 0), K/np.where(H > 0, H, 1), np.nan)
+    capa = (j0 < 0.05*SJ) & (np.abs(q0) < 0.25)
+    print(f'  capa J0 < 0.05 sigma_J, |Q0| < 0.25: {m[capa].sum():.1e} del gas, en el núcleo {m[capa & parte].sum()/m[capa].sum():.3f}')
     plt.rcParams.update({'font.size': 9})
     fig, a = plt.subplots(figsize=(4.8, 3.2), layout='constrained')
     pc = a.pcolormesh(qb, jb/SJ, frac.T, cmap='Blues', vmin=0, vmax=1, rasterized=True)
@@ -497,7 +504,7 @@ def figura_origen():
     a.set_xlim(qb[0], qb[-1]); a.set_ylim(0, 2.7)
     a.set_xlabel('$Q$ at $t = 0$'); a.set_ylabel(r'$J/\sigma_J$ at $t = 0$')
     fig.colorbar(pc, ax=a, label='fraction in the core at the end', shrink=0.9)
-    fig.savefig(os.path.join(RAIZ, 'docs', 'articulo', 'figuras', 'nucleo_origen.pdf'), dpi=220); plt.close(fig)
+    fig.savefig(os.path.join(RAIZ, 'docs', 'articulo', 'figuras', 'nucleo_origen.pdf'), dpi=400); plt.close(fig)
 
 
 if __name__ == '__main__':
