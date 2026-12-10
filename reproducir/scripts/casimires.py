@@ -17,6 +17,7 @@ con las corridas del PIC que ya existen:
              a la corrida guardada y 'libre' la misma separación en la mezcla libre.
   celdas     D del núcleo de I_M020 en celdas más pequeñas que el disco.
   tiempos    las cifras del documento: tiempos de acuerdo y de divergencia, Gamma y origen del núcleo.
+  filas_columnas  retículas 400 x 50 y 200 x 100 del modelo y sus gemelas: ¿manda N_J o N_Q? (unos 10 min).
 
 Resultados (2026-12-10) en el documento "Casimir diagnostics of the cloud simulations" (Claude Docs).
 
@@ -27,7 +28,7 @@ cuando la estructura fina pasa bajo la celda. En una región de área A con N pa
 ocupada por gas y U = (sum m)^2/(N sum m^2) la uniformidad de sus valores de f; D = phi U = fbar/<f>_masa vale 1 solo
 si la región está llena de gas de un solo valor de f (degenerada, en el lenguaje de Lynden-Bell).
 
-    python3 casimires.py c2|nucleo|reticulas|gemelas|separaciones|libre|celdas|tiempos|todo
+    python3 casimires.py c2|nucleo|reticulas|gemelas|separaciones|libre|celdas|tiempos|filas_columnas|todo
 """
 import os, sys, struct, zipfile, time
 for _k, _v in (('OMP_NUM_THREADS', '4'), ('OMP_PLACES', 'cores'), ('OMP_PROC_BIND', 'close')):
@@ -282,12 +283,12 @@ def reticulas(forzar=False):
 GEMELAS = (('R020_100c', 200, 50), ('R020_100m', 300, 75), ('R020_100', 400, 100))
 
 
-def gemelas(forzar=False, tfin=32730.0):
+def gemelas(forzar=False, tfin=32730.0, lista=None):
     """Copia de cada corrida R020_100* con las posiciones iniciales desplazadas DELTA (dirección al azar, semilla fija),
     integrada con el mismo esquema (RK4, dt = 2.5, suma en precisión simple). Antes comprueba que la copia sin desplazar
     reproduce la corrida guardada."""
     os.makedirs(SAL, exist_ok=True)
-    for nombre, nj, nq in GEMELAS:
+    for nombre, nj, nq in (lista or GEMELAS):
         sal = os.path.join(SAL, f'gemela_{nombre}.npz')
         if os.path.exists(sal) and not forzar:
             continue
@@ -338,9 +339,9 @@ def separacion(nombre):
     return t/tau, d, dh, dc, 1.0/(m*m).sum()
 
 
-def separaciones():
+def separaciones(lista=None):
     """sep_<corrida>.npz: separación de cada corrida R020_100* respecto a su gemela (separacion())."""
-    for nombre, _, _ in GEMELAS:
+    for nombre, _, _ in (lista or GEMELAS):
         t, d, dh, dc, neff = separacion(nombre)
         np.savez(os.path.join(SAL, f'sep_{nombre}.npz'), t=t, d=d, dh=dh, dc=dc, neff=neff)
 
@@ -411,6 +412,43 @@ def tiempos():
         d = np.load(os.path.join(SAL, f'nucleo_{n}.npz')); m, s, q0, j0 = d['m'], d['sel_fin'], d['q0'], d['j0']
         print(f'  {n}: Gamma = {R.gamma_prom(float(n[3:])/1000):.3f}; masa del núcleo con Q0 > 0: {m[s][q0[s] > 0].sum()/m[s].sum():.3f};'
               f' <J0> del núcleo/<J> = {(m[s]*j0[s]).sum()/m[s].sum()/(m*j0).sum():.2f}')
+
+
+# Prueba del 2026-12-10: ¿fija el tiempo de divergencia el número de filas N_J o el de columnas N_Q? Las dos retículas tienen
+# el mismo N_ef = 446. Predicción, escrita antes de correr: si manda N_J (tiempo de Nyquist de las filas,
+# pi/(|Omega'(<J>)| dJ) = 0.22 N_J tau_1), 400 x 50 diverge cerca de 87 tau_1, como 400 x 100, y 200 x 100 cerca de 43 tau_1,
+# como 200 x 50; si manda N_ef, las dos divergen al mismo tiempo, entre 45 y 72 tau_1.
+FILAS_COLUMNAS = (('R020_100_400x50', 400, 50), ('R020_100_200x100', 200, 100))
+
+
+def h1_corrida(nombre):
+    """t/tau_1 y h_1(t) de una corrida guardada del modelo epicíclico."""
+    d = np.load(os.path.join(R.DATOS, f'{nombre}.npz')); m = d['m']/d['m'].sum(); X, Y = d['X'], d['Y']
+    h = np.array([(m*np.exp(-1j*np.arctan2(Y[k].astype(float), X[k].astype(float)))).sum() for k in range(len(d['t']))])
+    return d['t']/R.tau1(), h
+
+
+def filas_columnas():
+    """Corre las retículas FILAS_COLUMNAS (M_gas/M = 0.02, RK4, dt = 2.5, hasta 100 tau_1, como R020_100) y sus gemelas, y
+    compara los tiempos de divergencia con el de Nyquist de las filas."""
+    for nombre, nj, nq in FILAS_COLUMNAS:
+        if not os.path.exists(os.path.join(R.DATOS, f'{nombre}.npz')):
+            t0 = time.time()
+            R.correr(nombre, 0.02, nj, nq, 2.5, 32730.0, esquema='rk4', verboso=False)
+            print(f'  {nombre}: corrida hasta 100 tau_1 ({time.time()-t0:.0f} s)', flush=True)
+    gemelas(lista=FILAS_COLUMNAS)
+    separaciones(lista=FILAS_COLUMNAS)
+    c, tau, Jm = R.fondo()['c'], R.tau1(), R.J_promedio()
+    tf, hf = h1_corrida('R020_100')
+    for nombre, nj, nq in GEMELAS + FILAS_COLUMNAS:
+        s = np.load(os.path.join(SAL, f'sep_{nombre}.npz'))
+        k = np.unique([np.argmin(np.abs(s['t'] - x)) for x in np.arange(0, 100.5, 1.0)])
+        tn = np.pi/(3*(Jm + c)**-4*6*SJ/nj)/tau
+        fila = f'  {nombre:17} {nj}x{nq}: N_ef = {float(s["neff"]):4.0f}, Nyquist {tn:5.1f}, gemela diverge en {_cruce(s["t"][k], s["dh"][k], 1e-3, 5.0):5.1f} tau_1'
+        if nombre != 'R020_100':
+            t, h = h1_corrida(nombre); i = np.arange(0, len(t), 5)
+            fila += f'; se separa de 400 x 100 en {_cruce(t[i], np.abs(h[i] - hf[i]), 0.03, 5.0):5.1f} tau_1'
+        print(fila, flush=True)
 
 
 if __name__ == '__main__':
