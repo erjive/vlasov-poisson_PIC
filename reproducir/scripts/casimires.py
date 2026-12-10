@@ -18,6 +18,7 @@ con las corridas del PIC que ya existen:
   celdas     D del núcleo de I_M020 en celdas más pequeñas que el disco.
   tiempos    las cifras del documento: tiempos de acuerdo y de divergencia, Gamma y origen del núcleo.
   filas_columnas  retículas 400 x 50 y 200 x 100 del modelo y sus gemelas: ¿manda N_J o N_Q? (unos 10 min).
+  figura_origen   figura del origen del núcleo para la Sección V.D del artículo y sus cifras.
 
 Resultados (2026-12-10) en el documento "Casimir diagnostics of the cloud simulations" (Claude Docs).
 
@@ -28,7 +29,7 @@ cuando la estructura fina pasa bajo la celda. En una región de área A con N pa
 ocupada por gas y U = (sum m)^2/(N sum m^2) la uniformidad de sus valores de f; D = phi U = fbar/<f>_masa vale 1 solo
 si la región está llena de gas de un solo valor de f (degenerada, en el lenguaje de Lynden-Bell).
 
-    python3 casimires.py c2|nucleo|reticulas|gemelas|separaciones|libre|celdas|tiempos|filas_columnas|todo
+    python3 casimires.py c2|nucleo|reticulas|gemelas|separaciones|libre|celdas|tiempos|filas_columnas|figura_origen|todo
 """
 import os, sys, struct, zipfile, time
 for _k, _v in (('OMP_NUM_THREADS', '4'), ('OMP_PLACES', 'cores'), ('OMP_PROC_BIND', 'close')):
@@ -449,6 +450,54 @@ def filas_columnas():
             t, h = h1_corrida(nombre); i = np.arange(0, len(t), 5)
             fila += f'; se separa de 400 x 100 en {_cruce(t[i], np.abs(h[i] - hf[i]), 0.03, 5.0):5.1f} tau_1'
         print(fila, flush=True)
+
+
+def nucleo_articulo(n='I_M020'):
+    """Partículas del núcleo con la definición del artículo (Sección V.D): las que en la última instantánea tienen la acción
+    en las franjas [J_1, J_2] de m_ex (bulto.exceso), las mismas que definen r_c y a_c. Devuelve la máscara, la masa
+    relativa de cada partícula, su lugar (Q0, J0) en la retícula inicial y el área de la región [J_1, J_2]."""
+    e = B.exceso(n); sel = e['sel']; x = np.append(np.arange(401)*B.FRANJA, np.inf)
+    ruta = os.path.join(SP, n, 'bulto.npz'); d = np.load(ruta); m = d['w'].astype(float); m /= m.sum()
+    jf = np.asarray(mapa(ruta, 'J')[len(d['t']) - 1], float)/SJ
+    k = np.searchsorted(x, jf, side='right') - 1
+    parte = (k < len(sel)) & sel[np.minimum(k, len(sel) - 1)]
+    q0, j0, ml = R.reticula(*RETICULA['I_'], sj=SJ, sq=SQ)
+    assert np.allclose(ml/ml.sum(), m, rtol=1e-6, atol=0)
+    a = np.where(sel)[0]
+    return parte, m, np.angle(np.exp(1j*q0)), j0, 2*np.pi*(x[a[-1] + 1] - x[a[0]])*SJ
+
+
+def figura_origen():
+    """Figura de la Sección V.D del artículo (docs/articulo/figuras/nucleo_origen.pdf, 2026-12-10): para M_gas/M = 0.02
+    (I_M020), fracción del gas de cada celda de la retícula inicial que está en el núcleo al final, sobre los contornos del
+    dato inicial. Escribe también las cifras del texto."""
+    import matplotlib; matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from demo_eta import RAIZ
+    parte, m, q0, j0, area = nucleo_articulo('I_M020')
+    A = celda('I_M020'); W = m[parte].sum(); jm = (m*j0).sum()
+    print(f'  núcleo de I_M020: {W:.3f} del gas; con Q0 > 0: {m[parte][q0[parte] > 0].sum()/W:.3f}; con J0 < <J>: '
+          f'{m[parte][j0[parte] < jm].sum()/W:.3f}; <J0> = {(m[parte]*j0[parte]).sum()/W/jm:.2f} <J>; '
+          f'<F>/F_max = {(m[parte]**2).sum()/W/m.max():.3f} (nube {(m*m).sum()/m.max():.3f}); '
+          f'área de las celdas / área de la región = {parte.sum()*A/area:.3f}')
+    dq = 2*np.pi/RETICULA['I_'][1]
+    qb, jb = np.arange(-14, 15)*dq, np.arange(0, 2.71, 0.1)*SJ
+    H = np.histogram2d(q0, j0, bins=(qb, jb), weights=m)[0]
+    K = np.histogram2d(q0[parte], j0[parte], bins=(qb, jb), weights=m[parte])[0]
+    frac = np.where(H > 1e-4, K/np.where(H > 0, H, 1), np.nan)
+    plt.rcParams.update({'font.size': 9})
+    fig, a = plt.subplots(figsize=(4.8, 3.2), layout='constrained')
+    pc = a.pcolormesh(qb, jb/SJ, frac.T, cmap='Blues', vmin=0, vmax=1, rasterized=True)
+    qq, jj = np.meshgrid(np.linspace(-0.44, 0.44, 300), np.linspace(0.0, 2.7, 300)*SJ)
+    F = np.exp(-np.sin(0.5*qq)**2/SQ**2)*(jj/SJ)**2*np.exp(1 - (jj/SJ)**2)
+    cs = a.contour(qq, jj/SJ, F, levels=(0.1, 0.5, 0.9), colors='0.35', linewidths=0.8)
+    a.clabel(cs, levels=(0.5, 0.9), fmt=lambda v: f'{v:g}', fontsize=6.5)
+    a.axvline(0, color='0.3', lw=0.7, ls='--'); a.axhline(jm/SJ, color='0.3', lw=0.7, ls='--')
+    a.text(-0.43, jm/SJ + 0.05, r'$\langle J\rangle$', fontsize=8, color='0.2')
+    a.set_xlim(qb[0], qb[-1]); a.set_ylim(0, 2.7)
+    a.set_xlabel('$Q$ at $t = 0$'); a.set_ylabel(r'$J/\sigma_J$ at $t = 0$')
+    fig.colorbar(pc, ax=a, label='fraction in the core at the end', shrink=0.9)
+    fig.savefig(os.path.join(RAIZ, 'docs', 'articulo', 'figuras', 'nucleo_origen.pdf'), dpi=220); plt.close(fig)
 
 
 if __name__ == '__main__':
