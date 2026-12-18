@@ -468,9 +468,9 @@ def nucleo_articulo(n='I_M020'):
 
 
 def figura_origen():
-    """Figura de la Sección V.D del artículo (docs/articulo/figuras/nucleo_origen.pdf, 2026-12-10): para M_gas/M = 0.02
-    (I_M020), fracción del gas de cada celda de la retícula inicial que está en el núcleo al final, sobre los contornos del
-    dato inicial. Escribe también las cifras del texto."""
+    """Figura de la Sección V.D del artículo (docs/articulo/figuras/nucleo_origen.pdf, 2026-12-10, rehecha el 2026-12-15):
+    para M_gas/M = 0.02 (I_M020), las partículas en el plano (r, p_r) en seis tiempos, con el gas que al final está en el
+    núcleo en naranja. Escribe también las cifras del texto."""
     import matplotlib; matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     from demo_eta import RAIZ
@@ -480,31 +480,53 @@ def figura_origen():
           f'{m[parte][j0[parte] < jm].sum()/W:.3f}; <J0> = {(m[parte]*j0[parte]).sum()/W/jm:.2f} <J>; '
           f'<F>/F_max = {(m[parte]**2).sum()/W/m.max():.3f} (nube {(m*m).sum()/m.max():.3f}); '
           f'área de las celdas / área de la región = {parte.sum()*A/area:.3f}')
-    # Celdas de una columna de la retícula en Q (no hay partículas entre columnas, así que es la resolución del dato) y de
-    # 0.01 sigma_J en J (unas cinco filas). Se muestran las celdas en las que el dato inicial pasa de 0.01 F_max o hay gas
-    # del núcleo. (Hasta el 2026-12-10 las celdas eran de 0.1 sigma_J en J y la figura se veía pixelada.)
-    dq = 2*np.pi/RETICULA['I_'][1]
-    qb, jb = np.arange(-14, 15)*dq, np.arange(0, 2.7001, 0.01)*SJ
-    H = np.histogram2d(q0, j0, bins=(qb, jb), weights=m)[0]
-    K = np.histogram2d(q0[parte], j0[parte], bins=(qb, jb), weights=m[parte])[0]
-    qc, jc = np.meshgrid(0.5*(qb[1:] + qb[:-1]), 0.5*(jb[1:] + jb[:-1]), indexing='ij')
-    Fc = np.exp(-np.sin(0.5*qc)**2/SQ**2)*(jc/SJ)**2*np.exp(1 - (jc/SJ)**2)
-    frac = np.where(((Fc > 0.01) | (K > 0)) & (H > 0), K/np.where(H > 0, H, 1), np.nan)
     capa = (j0 < 0.05*SJ) & (np.abs(q0) < 0.25)
     print(f'  capa J0 < 0.05 sigma_J, |Q0| < 0.25: {m[capa].sum():.1e} del gas, en el núcleo {m[capa & parte].sum()/m[capa].sum():.3f}')
+    # Desde el 2026-12-15 (pedido de Erik: la versión en (Q, J) no se entendía): las partículas en el plano (r, p_r), en
+    # naranja las del núcleo y en gris el resto, en las instantáneas más cercanas a múltiplos del período radial
+    # 2 pi/kappa_0 de la órbita circular (las instantáneas van cada 10 unidades: desfase de hasta 0.26 rad), para que no
+    # se vea la oscilación radial común. Ejes con dp = kappa_0 dr: las órbitas cercanas a la órbita circular son círculos.
+    ruta = os.path.join(SP, 'I_M020', 'bulto.npz')
+    d = np.load(ruta); t = d['t']; lw = B.colores(d['w'])
+    Rr, Pp, Jt = mapa(ruta, 'R'), mapa(ruta, 'P'), mapa(ruta, 'J')
+    e = B.exceso('I_M020'); a_ = np.where(e['sel'])[0]; J1, J2 = a_[0]*B.FRANJA*SJ, (a_[-1] + 1)*B.FRANJA*SJ
+    # Sin espacio de fases vacío a todas las escalas en J (2026-12-15, cifra "about one percent" de V.D): las celdas de
+    # las partículas del núcleo con J_1 <= J <= x al final cubren el área 2 pi (x - J_1) de esa franja. (Los huecos que se
+    # ven entre las partículas son las columnas de la retícula, cuyas celdas son hasta 30 veces más anchas en ángulo que
+    # en acción: 2 J dQ/dJ = 33.5 J/sigma_J con 3200 x 200.)
+    jf = np.asarray(Jt[len(t) - 1], float)
+    for x in (0.005, 0.01, 0.02, 0.03, 0.045, J2/SJ):
+        n = np.sum(parte & (jf <= x*SJ))
+        print(f'  J_1 <= J <= {x:.3f} sigma_J: {n} partículas, área de sus celdas / área de la franja = '
+              f'{n*A/(2*np.pi*(x*SJ - J1)):.3f}')
+    R0, kap = 5.742, (0.5*(2.0 + np.sqrt(8.0)))**-3
+    def rgba(base, a0, a1):
+        c = np.zeros((len(lw), 4)); c[:, :3] = base; c[:, 3] = a0 + (a1 - a0)*np.clip((lw + 4)/4, 0, 1); return c
+    GRIS, NAR = (0.5, 0.5, 0.5), (0.835, 0.369, 0.0)
+    cg, cn = rgba(GRIS, 0.04, 0.55), rgba(NAR, 0.15, 1.0)
+    dr = 3.2; dp = kap*dr
     plt.rcParams.update({'font.size': 9})
-    fig, a = plt.subplots(figsize=(4.8, 3.2), layout='constrained')
-    pc = a.pcolormesh(qb, jb/SJ, frac.T, cmap='Blues', vmin=0, vmax=1, rasterized=True)
-    qq, jj = np.meshgrid(np.linspace(-0.44, 0.44, 300), np.linspace(0.0, 2.7, 300)*SJ)
-    F = np.exp(-np.sin(0.5*qq)**2/SQ**2)*(jj/SJ)**2*np.exp(1 - (jj/SJ)**2)
-    cs = a.contour(qq, jj/SJ, F, levels=(0.1, 0.5, 0.9), colors='0.35', linewidths=0.8)
-    a.clabel(cs, levels=(0.5, 0.9), fmt=lambda v: f'{v:g}', fontsize=6.5)
-    a.axvline(0, color='0.3', lw=0.7, ls='--'); a.axhline(jm/SJ, color='0.3', lw=0.7, ls='--')
-    a.text(-0.43, jm/SJ + 0.05, r'$\langle J\rangle$', fontsize=8, color='0.2')
-    a.set_xlim(qb[0], qb[-1]); a.set_ylim(0, 2.7)
-    a.set_xlabel('$Q$ at $t = 0$'); a.set_ylabel(r'$J/\sigma_J$ at $t = 0$')
-    fig.colorbar(pc, ax=a, label='fraction in the core at the end', shrink=0.9)
-    fig.savefig(os.path.join(RAIZ, 'docs', 'articulo', 'figuras', 'nucleo_origen.pdf'), dpi=400); plt.close(fig)
+    fig, ax = plt.subplots(2, 3, figsize=(6.4, 4.6), layout='constrained', sharex=True, sharey=True)
+    for a, n in zip(ax.flat, (0, 1, 2, 4, 12, 113)):
+        k = int(np.argmin(np.abs(t - n*2*np.pi/kap)))
+        r, p = np.asarray(Rr[k]), np.asarray(Pp[k])
+        dentro = m[parte][np.asarray(Jt[k], float)[parte] <= J2].sum()/W
+        print(f'  t/tau_1 = {t[k]/B.TAU1:6.2f}: desfase {kap*(t[k] - n*2*np.pi/kap):+.2f} rad, gas del núcleo con J <= J_2 '
+              f'= {dentro:.2f}')
+        a.scatter(r[~parte], p[~parte], c=cg[~parte], s=0.4, lw=0, rasterized=True)
+        a.scatter(r[parte], p[parte], c=cn[parte], s=0.4, lw=0, rasterized=True)
+        a.plot(R0, 0, '+', color='k', ms=6, mew=0.9)
+        a.set_xlim(R0 - dr, R0 + dr); a.set_ylim(-dp, dp); a.set_box_aspect(1)
+        a.text(0.04, 0.95, f'$t/\\tau_1 = {t[k]/B.TAU1:.2f}$', transform=a.transAxes, va='top', fontsize=8)
+    for a in ax[1]:
+        a.set_xlabel('$r$')
+    for a in ax[:, 0]:
+        a.set_ylabel('$p_r$')
+    from matplotlib.patches import Patch
+    fig.legend(handles=[Patch(color=NAR, label='gas in the core at the end'),
+                        Patch(color=GRIS, alpha=0.55, label='rest of the gas')],
+               loc='outside upper center', ncol=2, frameon=False, fontsize=8)
+    fig.savefig(os.path.join(RAIZ, 'docs', 'articulo', 'figuras', 'nucleo_origen.pdf'), dpi=300); plt.close(fig)
 
 
 if __name__ == '__main__':

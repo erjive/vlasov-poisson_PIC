@@ -719,6 +719,43 @@ def fig_fase():
     fig.savefig(os.path.join(destino, 'bulto_fase.pdf'), dpi=220); plt.close(fig)
 
 
+def fig_transicion():
+    """Fig. 8 del artículo (docs/articulo/figuras/bulto_transicion.pdf): cambio con la masa, todas las familias:
+    |h_1| medio en 10 <= t/tau_1 <= 20 y masa en exceso m_ex (desde el 2026-11-29; antes m_c), frente a Gamma en
+    escala logarítmica (m_ex en escala lineal: vale cero sin núcleo). Hasta el 2026-12-06 había un panel central con
+    F_c, que repetía el inicio de m_ex y confundía a Gamma grande. Hasta el 2026-12-15 el panel (a) tenía, a alturas
+    arbitrarias, segmentos con los intervalos de CRUCE_FAMILIAS; se quitaron porque parecían valores de |h_1| y
+    mezclaban resoluciones distintas (la comparación está en el texto de V.E). La corrida sin autogravedad
+    (Gamma = 0) no cabe en el eje. Devuelve las filas (corrida, Gamma, |h_1|) de articulo.txt."""
+    import matplotlib; matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    destino = os.path.join(RAIZ, 'docs', 'articulo', 'figuras')
+    plt.rcParams.update({'font.size': 9})
+    estilos = [('o', 'k'), ('v', '#0072B2'), ('^', '#009E73'), ('s', '#E69F00'), ('D', '#CC79A7'), ('*', '#D55E00')]
+    fig, ax = plt.subplots(1, 2, figsize=(6.0, 3.0), layout='constrained')
+    filas = []
+    for (nombre, base, conv), (mk, col) in zip(FAMILIAS, estilos):
+        bs = [n for n in base if info[n]['sg']]
+        x = [gamma(n) for n in bs]
+        xc = [gamma(n) for n in conv]
+        for a, fun in zip(ax, (h1_ventana, lambda n: float(exceso(n)['mex']))):
+            a.plot(x, [fun(n) for n in bs], mk, color=col, ms=5 if mk == '*' else 3.5, label=nombre, ls='-', lw=0.5)
+            if conv:
+                a.plot(xc, [fun(n) for n in conv], mk, color=col, mfc='none', ms=4.5, mew=0.6, ls='none',
+                       label='finer lattices')
+        filas += [(n, m, h1_ventana(n)) for n, m in zip(base + conv, [gamma(n) for n in base] + xc)]
+    ax[0].set_ylabel('$|h_1|/h_0$ for $10\\leq t/\\tau_1\\leq 20$'); ax[0].set_ylim(5e-5, 2)
+    ax[1].set_ylabel('$m_{ex}$ for $t\\geq 20\\tau_1$'); ax[1].set_ylim(-0.02, 0.7)
+    ax[0].set_yscale('log')
+    for a, l in zip(ax, 'ab'):
+        a.set_xscale('log')
+        a.set_xlabel('$\\Gamma$'); a.set_xlim(0.008, 5); a.grid(alpha=0.3); a.tick_params(labelsize=7)
+        a.set_title(f'({l})', loc='left', fontsize=9)
+    ax[0].legend(fontsize=5.6, loc='upper left', frameon=False)
+    fig.savefig(os.path.join(destino, 'bulto_transicion.pdf')); plt.close(fig)
+    return filas
+
+
 def articulo():
     """Figuras de la Sección 6 de las notas, en docs/articulo/figuras/: bulto_fase.pdf (fig_fase), bulto_series.pdf
     (|h_1| y fluctuación del potencial de la familia de referencia), bulto_estado.pdf (fig_estado) y bulto_transicion.pdf
@@ -760,35 +797,8 @@ def articulo():
     fig.savefig(os.path.join(destino, 'bulto_series.pdf')); plt.close(fig)
     # 3. Estado tardío: perfil de densidad promediada en ángulo junto a la órbita circular.
     fig_estado()
-    # 4. Cambio con la masa, todas las familias: |h_1| medio en 10 <= t/tau_1 <= 20 y masa en exceso m_ex
-    # (desde el 2026-11-29; antes m_c), frente a Gamma en escala logarítmica (m_ex en escala lineal: vale cero sin núcleo).
-    # Hasta el 2026-12-06 había un panel central con F_c, que repetía el inicio de m_ex y confundía a Gamma grande. Los segmentos de (a) son los intervalos de la tabla de familias. La corrida sin autogravedad (Gamma = 0)
-    # no cabe en el eje.
-    estilos = [('o', 'k'), ('v', '#0072B2'), ('^', '#009E73'), ('s', '#E69F00'), ('D', '#CC79A7'), ('*', '#D55E00')]
-    fig, ax = plt.subplots(1, 2, figsize=(6.0, 3.0), layout='constrained')
-    filas = []
-    for (nombre, base, conv), (mk, col) in zip(FAMILIAS, estilos):
-        bs = [n for n in base if info[n]['sg']]
-        x = [gamma(n) for n in bs]
-        xc = [gamma(n) for n in conv]
-        for a, fun in zip(ax, (h1_ventana, lambda n: float(exceso(n)['mex']))):
-            a.plot(x, [fun(n) for n in bs], mk, color=col, ms=5 if mk == '*' else 3.5, label=nombre, ls='-', lw=0.5)
-            if conv:
-                a.plot(xc, [fun(n) for n in conv], mk, color=col, mfc='none', ms=4.5, mew=0.6, ls='none',
-                       label='finer lattices')
-        filas += [(n, m, h1_ventana(n)) for n, m in zip(base + conv, [gamma(n) for n in base] + xc)]
-    for i, ((_, _, p, q), (_, col)) in enumerate(zip(CRUCE_FAMILIAS, estilos)):
-        y = 5e-5*1.7**i
-        ax[0].plot([gamma(p), gamma(q)], [y, y], color=col, lw=2.2, solid_capstyle='butt')
-    ax[0].set_ylabel('$|h_1|/h_0$ for $10\\leq t/\\tau_1\\leq 20$'); ax[0].set_ylim(3e-5, 2)
-    ax[1].set_ylabel('$m_{ex}$ for $t\\geq 20\\tau_1$'); ax[1].set_ylim(-0.02, 0.7)
-    ax[0].set_yscale('log')
-    for a, l in zip(ax, 'ab'):
-        a.set_xscale('log')
-        a.set_xlabel('$\\Gamma$'); a.set_xlim(0.008, 5); a.grid(alpha=0.3); a.tick_params(labelsize=7)
-        a.set_title(f'({l})', loc='left', fontsize=9)
-    ax[0].legend(fontsize=5.6, loc='upper left', frameon=False)
-    fig.savefig(os.path.join(destino, 'bulto_transicion.pdf')); plt.close(fig)
+    # 4. Cambio con la masa, todas las familias (Fig. 8).
+    filas = fig_transicion()
     with open(ruta('articulo.txt'), 'w') as fo:
         fo.write('corrida      Gamma  |h1| en 10-20 tau_1\n')
         for n, x, y in sorted(filas, key=lambda r: (r[1], r[0])):

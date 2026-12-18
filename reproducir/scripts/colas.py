@@ -23,7 +23,11 @@ autogravedad daría t^-3.5 para el potencial.
                                 cifras de la sección del artículo sobre la rapidez de la mezcla (Sec:Rates)
     python3 colas.py zeta_formas   las cuatro formas con Gamma ~ 0.1 en el plano zeta, con y sin autogravedad
                                 (docs/articulo/figuras/rapidez_formas.pdf; necesita los bulto.npz de H_p4_100,
-                                H_h05_100, H2_anillo_100 y H2_meseta_100)
+                                H_h05_100, H2_anillo_100 y H2_meseta_100); desde el 2026-12-15 el artículo usa fase_formas
+    python3 colas.py fase_rapidez  Fig. 10: la nube de referencia con Gamma = 0.11 en el plano (r, p_r), con y sin
+                                autogravedad (docs/articulo/figuras/rapidez_fase.pdf; necesita el bulto.npz de I_M010)
+    python3 colas.py fase_formas   Fig. 11: las cuatro formas de zeta_formas en el plano (r, p_r)
+                                (docs/articulo/figuras/rapidez_formas_fase.pdf)
 
 No corre simulaciones: lee exe/demo_eta/bulto (este repositorio) y exe/rep/12_nube de VlasovPoisson_PIC_sp.
 """
@@ -531,7 +535,7 @@ def articulo():
 
 
 def zeta_formas():
-    """Figura de la Sección VI (docs/articulo/figuras/rapidez_formas.pdf), desde el 2026-12-08: las cuatro formas de la FD
+    """(Desde el 2026-12-15 el artículo usa fase_formas en su lugar.) Figura de la Sección VI (docs/articulo/figuras/rapidez_formas.pdf), desde el 2026-12-08: las cuatro formas de la FD
     distintas de la nube de referencia, con Gamma ~ 0.1 (corridas de VlasovPoisson_PIC_sp: H_p4_100 y H_h05_100 en 3200 x 100;
     desde el 2026-12-09, H2_anillo_100 y H2_meseta_100 en 6400 x 200, con la masa y el tiempo final de H_anillo_100 y
     H_meseta_100, porque en 3200 x 100 se veían granulados a 10 tau_1), en el plano zeta = sqrt(2J) exp(i(Q - kappa_0 t))
@@ -600,9 +604,150 @@ def zeta_formas():
     print('escrita', sal)
 
 
+def rp_isocrono(J, Q, L=L0):
+    """(r, p_r) a partir de las variables de acción-ángulo del isócrono (G = M = b = 1) con momento angular L, con Q = 0
+    en el pericentro: la misma inversión que bulto.dato_isocrono (Binney y Tremaine, sección 3.5.2)."""
+    E = -0.5/(J + 0.5*(L + np.sqrt(L*L + 4)))**2
+    c = -0.5/E - 1.0
+    e = np.sqrt(np.clip(1 - (L*L/c)*(1 + 1/c), 0, None))
+    k = e*c/(c + 1)
+    Q = np.mod(Q + np.pi, 2*np.pi) - np.pi
+    eta = Q.copy()
+    for _ in range(60):
+        eta = eta - (eta - k*np.sin(eta) - Q)/(1 - k*np.cos(eta))
+    s = 2 + c*(1 - e*np.cos(eta))
+    r = np.sqrt(s*(s - 2))
+    p = np.sqrt(np.clip(2*(E + 1/(1 + np.sqrt(1 + r*r)) - 0.5*L*L/(r*r)), 0, None))*np.where(np.sin(eta) >= 0, 1.0, -1.0)
+    return r, p
+
+
+def _fase_panel(a, r, p, lw, cm, chico, dr=2.8, jc=None):
+    """Un panel del plano (r, p_r) al estilo de la Fig. 2: partículas con el color del logaritmo de su masa relativa (las
+    pesadas encima), ejes con dp = kappa_0 dr (las órbitas cercanas a la órbita circular son círculos), la cruz en la
+    órbita circular del potencial externo y, si se da jc, la órbita de acción jc en la aproximación epicíclica (línea
+    discontinua)."""
+    R0, kap = R.R_de_L(L0), R.c_de_L(L0)**-3
+    o = np.argsort(lw)
+    sc = a.scatter(r[o], p[o], c=lw[o], s=chico, cmap=cm, vmin=-4, vmax=0, lw=0, rasterized=True)
+    a.plot(R0, 0, '+', color='#0072B2', ms=5, mew=0.8)
+    if jc is not None:
+        th = np.linspace(0, 2*np.pi, 200); amp = np.sqrt(2*jc/kap)
+        a.plot(R0 - amp*np.cos(th), kap*amp*np.sin(th), color='#0072B2', lw=0.6, ls='--')
+    a.set_xlim(R0 - dr, R0 + dr); a.set_ylim(-kap*dr, kap*dr); a.set_box_aspect(1); a.tick_params(labelsize=6)
+    return sc
+
+
+def _strobo(t, x, tau):
+    """Índice de la instantánea más cercana al múltiplo del período radial 2 pi/kappa_0 más cercano a x tau_1."""
+    T = 2*np.pi*R.c_de_L(L0)**3
+    return int(np.argmin(np.abs(t - np.round(x*tau/T)*T)))
+
+
+def _mapa_colores():
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import ListedColormap
+    # magma_r sin su extremo casi blanco, para que las partículas de poca masa se distingan del fondo.
+    return ListedColormap(plt.get_cmap('magma_r')(np.linspace(0.12, 1.0, 256)))
+
+
+def fase_rapidez():
+    """Fig. 10 del artículo (docs/articulo/figuras/rapidez_fase.pdf), desde el 2026-12-15 en lugar de rapidez_zeta.pdf
+    (bulto.fig_zeta, plano zeta): la nube de referencia con Gamma = 0.11 (I_M010, 3200 x 200, la de la Fig. 2) en el plano
+    (r, p_r), en las instantáneas más cercanas a múltiplos del período radial de la órbita circular cerca de t = 0, 1, 3 y
+    10 tau_1. Arriba, la mezcla exacta sin autogravedad de las mismas partículas (Q = Q_0 + Omega(J) t en el isócrono);
+    abajo, la simulación. Color: logaritmo de la masa relativa, como en la Fig. 2. La línea discontinua es J = <J>/8, la
+    región cuya masa da el texto de VI.C (antes |zeta| < 0.5 <J>^(1/2)). Imprime esa masa."""
+    import matplotlib; matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    n = 'I_M010'; ruta = os.path.join(SP, n, 'bulto.npz'); d = np.load(ruta)
+    t, w = d['t'], d['w'].astype(float)
+    Q0, J0, w0 = R.reticula(3200, 200, sj=SJ, sq=SQ)[:3]
+    assert len(w) == len(Q0) and np.allclose(w/w.sum(), w0/w0.sum(), rtol=1e-6), n
+    r0, p0 = rp_isocrono(J0, Q0)
+    print(f'  {n}: |r - r_PIC(0)| max = {np.abs(r0 - d["R"][0]).max():.1e}, |p - p_PIC(0)| max = {np.abs(p0 - d["P"][0]).max():.1e}')
+    tau = float(np.load(os.path.join(SP, n, 'medidas.npz'))['tau']); c = R.c_de_L(L0)
+    lw = np.log10(w/w.max()); w = w/w.sum(); jm = (w*J0).sum()
+    Js = d['J']
+    k3 = int(np.argmin(np.abs(t - 3*tau)))
+    print(f'  {n}: tau_1 = {tau:.1f}; masa con J < <J>/8 a t = {t[k3]/tau:.2f} tau_1: sin autogravedad '
+          f'{w[J0 < jm/8].sum():.4f}, con autogravedad {w[Js[k3].astype(float) < jm/8].sum():.4f}')
+    cm = _mapa_colores()
+    plt.rcParams.update({'font.size': 8})
+    fig, ax = plt.subplots(2, 4, figsize=(7.2, 3.4), layout='constrained', sharex=True, sharey=True)
+    for j, x in enumerate((0, 1, 3, 10)):
+        k = _strobo(t, x, tau)
+        rl, pl = rp_isocrono(J0, Q0 + (J0 + c)**-3*t[k])
+        _fase_panel(ax[0, j], rl, pl, lw, cm, 0.3, jc=jm/8)
+        sc = _fase_panel(ax[1, j], d['R'][k], d['P'][k], lw, cm, 0.3, jc=jm/8)
+        ax[0, j].set_title(f'$t/\\tau_1 = {t[k]/tau:.2f}$', fontsize=8)
+        ax[1, j].set_xlabel('$r$')
+    for a, rot in zip(ax[:, 0], ('no self-gravity', 'self-gravity')):
+        a.set_ylabel(rot + '\n$p_r$')
+    fig.colorbar(sc, ax=ax, label='$\\log_{10}$ of the relative mass', shrink=0.8, pad=0.02)
+    sal = os.path.join(R.RAIZ, 'docs', 'articulo', 'figuras', 'rapidez_fase.pdf')
+    fig.savefig(sal, dpi=250); plt.close(fig)
+    print('escrita', sal)
+
+
+def fase_formas():
+    """Fig. 11 del artículo (docs/articulo/figuras/rapidez_formas_fase.pdf), desde el 2026-12-15 en lugar de
+    rapidez_formas.pdf (zeta_formas, plano zeta): las cuatro formas distintas de la nube de referencia con Gamma ~ 0.1, las
+    mismas corridas que zeta_formas, en el plano (r, p_r) como fase_rapidez. Columnas: t = 0, y las instantáneas más
+    cercanas a múltiplos del período radial cerca de 3 y 10 tau_1 (el de cada forma), sin autogravedad (mezcla exacta de
+    las mismas partículas) y con ella. Imprime el borde interior del gas: la acción por debajo de la cual queda 1e-4 de la
+    masa, sin autogravedad y con ella en t = 3, 10 tau_1 y al final, y la menor acción de las partículas. La línea
+    discontinua es el borde interior del dato inicial, J = J_e (borde_inicial)."""
+    import matplotlib; matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    formas = ('p4', 'h05', 'anillo', 'meseta')
+    corrida = {f: dict((n, g) for g, n in ALTA[f])[f'H_{f}_100'] for f in formas}
+    reticula = {'p4': ('H_p4_100', 3200, 100), 'h05': ('H_h05_100', 3200, 100),
+                'anillo': ('H2_anillo_100', 6400, 200), 'meseta': ('H2_meseta_100', 6400, 200)}
+    c = R.c_de_L(L0); cm = _mapa_colores()
+    def borde(J, ww, q=1e-4):
+        o = np.argsort(J); return J[o][np.searchsorted(np.cumsum(ww[o]), q)]/SJ
+    plt.rcParams.update({'font.size': 8})
+    fig, ax = plt.subplots(len(formas), 5, figsize=(7.2, 5.45), layout='constrained', sharex=True, sharey=True)
+    for i, f in enumerate(formas):
+        (n, nj, nq), pf = reticula[f], F.TODAS[f][0]
+        Q0, J0, w0 = R.reticula(nj, nq, sj=SJ, sq=SQ, perfil=pf)[:3]
+        ruta = os.path.join(SP, n, 'bulto.npz'); d = np.load(ruta)
+        t, w = d['t'], d['w'].astype(float)
+        assert len(w) == len(Q0) and np.allclose(w/w.sum(), w0/w0.sum(), rtol=1e-6), n
+        tau = float(np.load(os.path.join(SP, n, 'medidas.npz'))['tau'])
+        lw = np.log10(w/w.max()); w = w/w.sum()
+        Js, Rs, Ps = d['J'], d['R'], d['P']
+        linea = []
+        for x in (3, 10, None):
+            k = len(t) - 1 if x is None else int(np.argmin(np.abs(t - x*tau)))
+            J = Js[k].astype(float)
+            linea.append(f'{t[k]/tau:.1f} tau_1: {borde(J, w):.3f} (J min {J.min()/SJ:.3f})')
+        print(f'  {n}: Gamma = {corrida[f]:.3f}, tau_1 = {tau:.0f}; borde interior (1e-4 de la masa, en sigma_J): sin '
+              f'autogravedad {borde(J0, w):.3f}; con ella ' + ', '.join(linea), flush=True)
+        je = borde_inicial(f)*SJ
+        sc = _fase_panel(ax[i, 0], Rs[0], Ps[0], lw, cm, 0.3, jc=je)
+        for j, x in enumerate((3, 10)):
+            k = _strobo(t, x, tau)
+            rl, pl = rp_isocrono(J0, Q0 + (J0 + c)**-3*t[k])
+            _fase_panel(ax[i, 1 + 2*j], rl, pl, lw, cm, 0.3, jc=je)
+            _fase_panel(ax[i, 2 + 2*j], Rs[k], Ps[k], lw, cm, 0.3, jc=je)
+            if i == 0:
+                ax[i, 1 + 2*j].set_title(f'$t\\approx {x}\\tau_1$, no self-gravity', fontsize=7)
+                ax[i, 2 + 2*j].set_title(f'$t\\approx {x}\\tau_1$, self-gravity', fontsize=7)
+        ax[i, 0].set_ylabel(f'{ROTULO[f]}\n$\\Gamma = {corrida[f]:.2f}$\n$p_r$', fontsize=7)
+        del d, Js, Rs, Ps                                # el bulto.npz del anillo pesa 4.5 GB
+    ax[0, 0].set_title('$t = 0$', fontsize=7)
+    for a in ax[-1]:
+        a.set_xlabel('$r$')
+    fig.colorbar(sc, ax=ax, label='$\\log_{10}$ of the relative mass', shrink=0.6, pad=0.02)
+    sal = os.path.join(R.RAIZ, 'docs', 'articulo', 'figuras', 'rapidez_formas_fase.pdf')
+    fig.savefig(sal, dpi=250); plt.close(fig)
+    print('escrita', sal)
+
+
 if __name__ == '__main__':
     pasos = dict(libre=libre, tabla=tabla, figura=figura, alta=alta, figura_alta=figura_alta, articulo=articulo,
-                 zeta_formas=zeta_formas)
+                 zeta_formas=zeta_formas, fase_rapidez=fase_rapidez, fase_formas=fase_formas)
     if len(sys.argv) < 2 or sys.argv[1] not in pasos:
         print(__doc__)
     else:
