@@ -323,6 +323,28 @@ def cargar(n):
     return np.load(ruta(n, 'bulto.npz'), mmap_mode='r')
 
 
+def arreglo(n, clave):
+    """El arreglo `clave` del bulto.npz de la corrida n sin leerlo entero: un memmap de solo lectura sobre su .npy dentro
+    del zip (np.savez no comprime; como casimires.mapa). np.load no hace memmap de un .npz aunque se le pida (cargar): cada
+    d['R'] lee el arreglo entero, 4 GB con 10^6 partículas y 1000 instantáneas (2026-12-18). Si el arreglo está
+    comprimido, lo lee entero."""
+    import zipfile, struct
+    npz = ruta(n, 'bulto.npz')
+    with zipfile.ZipFile(npz) as z:
+        inf = z.getinfo(clave + '.npy')
+    if inf.compress_type != zipfile.ZIP_STORED:
+        return np.load(npz)[clave]
+    with open(npz, 'rb') as f:
+        f.seek(inf.header_offset)
+        nl, xl = struct.unpack('<HH', f.read(30)[26:30])
+        f.seek(inf.header_offset + 30 + nl + xl)
+        v = np.lib.format.read_magic(f)
+        lee = np.lib.format.read_array_header_1_0 if v == (1, 0) else np.lib.format.read_array_header_2_0
+        forma, fortran, tipo = lee(f)
+        pos = f.tell()
+    return np.memmap(npz, dtype=tipo, mode='r', offset=pos, shape=forma, order='F' if fortran else 'C')
+
+
 def potencial(n):
     """Phi_self(r, t) en la ventana radial, su media en la segunda mitad y la
     fluctuación alrededor de ella, relativa a max|media|."""
@@ -445,11 +467,12 @@ def campo_particulas(n):
     1.5e-3 en las corridas con autogravedad. Se guarda en <n>/campo.npz."""
     sal = ruta(n, 'campo.npz')
     if not os.path.exists(sal):
-        d = cargar(n); t = d['t']; w = np.asarray(d['w'], float); R = np.asarray(d['R'], float)
+        d = cargar(n); t = d['t']; w = np.asarray(d['w'], float); R = arreglo(n, 'R')     # R por instantánea
         r = np.linspace(RVENT[0], RVENT[1], 121)
         P = np.empty((len(t), len(r)))
         for m in range(len(t)):
-            o = np.argsort(R[m]); Rs, ws = R[m][o], w[o]
+            Rm = np.asarray(R[m], float)
+            o = np.argsort(Rm); Rs, ws = Rm[o], w[o]
             mc = np.concatenate([[0], np.cumsum(ws)])                       # masa con r_j < r
             pc = np.concatenate([np.cumsum((ws/Rs)[::-1])[::-1], [0]])      # sum_{r_j >= r} m_j/r_j
             k = np.searchsorted(Rs, r)
@@ -491,7 +514,7 @@ def exceso(n):
         return np.load(sal)
     d = np.load(ruta(n, 'bulto.npz'))
     t, w = d['t'], d['w'].astype(float)
-    J, R = d['J'], d['R']
+    J, R = arreglo(n, 'J'), arreglo(n, 'R')              # del disco, por instantánea
     W = w.sum()
     sj, tau = parametro(n, 'sr', 0.1), banda(n)[3]
     n0max = np.exp(-1.0)/(sj*np.sqrt(np.pi)/4)            # máximo de la masa por unidad de J del dato inicial
@@ -566,7 +589,7 @@ def nucleo(n):
         return np.load(sal)
     d = np.load(ruta(n, 'bulto.npz'))
     t, w = d['t'], d['w'].astype(float)
-    J, R, P = d['J'], d['R'], d['P']
+    J, R, P = arreglo(n, 'J'), arreglo(n, 'R'), arreglo(n, 'P')     # del disco, por instantánea
     W = w.sum()
     sj, tau = parametro(n, 'sr', 0.1), banda(n)[3]
     n0max = np.exp(-1.0)/(sj*np.sqrt(np.pi)/4)            # máximo de la masa por unidad de J del dato inicial
