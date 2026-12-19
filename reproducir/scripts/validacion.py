@@ -674,6 +674,43 @@ def figura_mapa_nube(destino=None):
     fig.savefig(os.path.join(destino, 'validacion_mapa_nube.pdf')); plt.close(fig)
 
 
+def fig_pulso(destino=None, reticula=(3200, 1600), tam=0.1):
+    """Fig. 1 del artículo (docs/articulo/figuras/validacion_pulso.pdf): la mezcla del pulso sin autogravedad en el plano
+    (r, p_r) (arriba) y en (Q, J) (abajo) a t = 0, 100, 300 y 1000, con el color del peso de cada partícula y solo las de
+    peso mayor que 1e-3 del máximo. Desde el 2026-12-18 es la mezcla exacta (J = J_0, Q = Q_0 + Omega(J) t en el isócrono
+    con L = 2, Omega = (J + c)^-3) de la retícula recortada de las corridas de 10^6 partículas (3200 x 1600: 1 004 640, de
+    ellas 371 972 por encima del corte), en lugar de las partículas de la corrida libre/largo (800 x 64: 3654 por encima
+    del corte), que dejaban ver las columnas de la retícula. El código reproduce esa solución a 6e-9 (Apéndice B).
+    `tam`: área de los puntos (antes 0.6; con 0.05 se ve el moiré de la retícula en el borde a t = 0). `destino`: la carpeta de salida (por omisión, la de las figuras del artículo)."""
+    import matplotlib; matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    import reducido as R
+    from colas import rp_isocrono
+    destino = destino or os.path.join(RAIZ, 'docs', 'articulo', 'figuras')
+    L = 2.0
+    Q0, J0, w = R.reticula(*reticula, sj=SJ, sq=SQ)[:3]
+    m = w > 1e-3*w.max()
+    Q0, J0, peso = Q0[m], J0[m], w[m]/w.max()
+    o = np.argsort(peso)                                    # las de más peso encima
+    Q0, J0, peso = Q0[o], J0[o], peso[o]
+    c = R.c_de_L(L)
+    print(f'  fig_pulso: retícula {reticula[0]} x {reticula[1]}, {m.sum()} partículas con peso > 1e-3 del máximo, tam = {tam}')
+    plt.rcParams.update({'font.size': 9})
+    fig, axs = plt.subplots(2, 4, figsize=(7, 3.6), constrained_layout=True, sharey='row')
+    for col, tt in enumerate((0.0, 100.0, 300.0, 1000.0)):
+        Q = np.mod(Q0 + (J0 + c)**-3*tt, 2*np.pi)
+        r, p = rp_isocrono(J0, Q, L)
+        for ax, x, y in ((axs[0, col], r, p), (axs[1, col], Q, J0)):
+            sc = ax.scatter(x, y, c=peso, s=tam, lw=0, cmap='viridis', vmin=0, vmax=1, rasterized=True)
+        axs[0, col].set_title(f'$t={tt:g}$', fontsize=9)
+        axs[0, col].set_xlabel('$r$'); axs[1, col].set_xlabel('$Q$')
+        axs[1, col].set_xlim(0, 2*np.pi); axs[1, col].set_xticks([0, np.pi, 2*np.pi])
+        axs[1, col].set_xticklabels(['0', '$\\pi$', '$2\\pi$'])
+    axs[0, 0].set_ylabel('$p_r$'); axs[1, 0].set_ylabel('$J$')
+    fig.colorbar(sc, ax=axs, shrink=0.6, pad=0.01, label='$\\mathcal{F}_0/\\max\\mathcal{F}_0$')
+    fig.savefig(os.path.join(destino, 'validacion_pulso.pdf'), dpi=300); plt.close(fig)
+
+
 def figuras():
     """Figuras de la Sección 5 del artículo, en docs/articulo/figuras/."""
     import matplotlib; matplotlib.use('Agg')
@@ -709,29 +746,9 @@ def figuras():
     axs[1].set_xlabel('$\\Delta t$'); axs[1].set_ylabel('error of $h_n/h_0$'); axs[1].grid(alpha=0.3)
     axs[1].legend(fontsize=7, frameon=False)
     fig.savefig(os.path.join(destino, 'validacion_libre.pdf')); plt.close(fig)
-    # 2. El pulso en el espacio fase, en (r, p_r) y en (Q, J), a cuatro tiempos de la corrida larga.
-    #    Cada partícula es un punto con el color de su peso; solo las de peso > 1e-3 del máximo.
-    #    Más tarde las franjas son más finas que la separación entre filas de la retícula y el
-    #    dibujo, no la dinámica, deja de resolverlas.
-    from df0 import rp_to_QJ
-    f, st, ts = pasos('libre/largo')
-    fig, axs = plt.subplots(2, 4, figsize=(7, 3.6), constrained_layout=True, sharey='row')
-    for col, tt in enumerate((0.0, 100.0, 300.0, 1000.0)):
-        g = f[st[np.argmin(abs(ts - tt))]]
-        r, p, peso = g['r_part'][:], g['p_part'][:], g['f'][:]
-        m = peso > 1e-3*peso.max()
-        r, p, peso = r[m], p[m], peso[m]/peso.max()
-        o = np.argsort(peso)
-        Q, J = rp_to_QJ(r, p)
-        for ax, x, y in ((axs[0, col], r, p), (axs[1, col], Q, J)):
-            sc = ax.scatter(x[o], y[o], c=peso[o], s=0.6, lw=0, cmap='viridis', vmin=0, vmax=1, rasterized=True)
-        axs[0, col].set_title(f'$t={tt:g}$', fontsize=9)
-        axs[0, col].set_xlabel('$r$'); axs[1, col].set_xlabel('$Q$')
-        axs[1, col].set_xlim(0, 2*np.pi); axs[1, col].set_xticks([0, np.pi, 2*np.pi])
-        axs[1, col].set_xticklabels(['0', '$\\pi$', '$2\\pi$'])
-    axs[0, 0].set_ylabel('$p_r$'); axs[1, 0].set_ylabel('$J$')
-    fig.colorbar(sc, ax=axs, shrink=0.6, pad=0.01, label='$\\mathcal{F}_0/\\max\\mathcal{F}_0$')
-    fig.savefig(os.path.join(destino, 'validacion_pulso.pdf'), dpi=300); plt.close(fig)
+    # 2. El pulso en el espacio fase, en (r, p_r) y en (Q, J), a cuatro tiempos: fig_pulso (desde el 2026-12-18, la
+    #    mezcla exacta en la retícula de 10^6 partículas en lugar de las partículas de libre/largo).
+    fig_pulso(destino)
     # 3. Paso de tiempo con autogravedad: diferencia de la respuesta del potencial con la de la
     #    corrida de paso más pequeño.
     datos = {c: d for c, d in datos_paso().items() if 'res' in d}

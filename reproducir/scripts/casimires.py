@@ -48,7 +48,7 @@ SJ, SQ = 0.1, 0.1
 DOSPI = 2*np.pi
 C_ISO = R.fondo('isocrono')['c']
 PERFIL = {'p2': None, 'anillo': ('anillo', (0.15, 0.03)), 'meseta': ('meseta', (0.05, 0.25))}
-RETICULA = {'H_': (3200, 100), 'H2_': (6400, 200), 'I_': (3200, 200)}
+RETICULA = {'H_': (3200, 100), 'H2_': (6400, 200), 'I_': (3200, 200), 'I6_': (3200, 1600)}
 DELTA = 1e-6                                     # desplazamiento inicial de la copia gemela, en unidades de zeta
 
 
@@ -68,9 +68,14 @@ def mapa(ruta, clave):
     return np.memmap(ruta, dtype=tipo, mode='r', offset=pos, shape=forma, order='F' if fortran else 'C')
 
 
+def familia(n):
+    """La clave de RETICULA de la corrida n."""
+    return n[:3] if n.startswith(('H2_', 'I6_')) else n[:2]
+
+
 def celda(n):
     """Área dJ dQ de la celda de la retícula inicial de la corrida n (J en [0, 6 s_J], Q en [0, 2 pi))."""
-    nj, nq = RETICULA[n[:3] if n.startswith('H2_') else n[:2]]
+    nj, nq = RETICULA[familia(n)]
     return 6*SJ/nj*DOSPI/nq
 
 
@@ -457,26 +462,30 @@ def nucleo_articulo(n='I_M020'):
     en las franjas [J_1, J_2] de m_ex (bulto.exceso), las mismas que definen r_c y a_c. Devuelve la máscara, la masa
     relativa de cada partícula, su lugar (Q0, J0) en la retícula inicial y el área de la región [J_1, J_2]."""
     e = B.exceso(n); sel = e['sel']; x = np.append(np.arange(401)*B.FRANJA, np.inf)
-    ruta = os.path.join(SP, n, 'bulto.npz'); d = np.load(ruta); m = d['w'].astype(float); m /= m.sum()
-    jf = np.asarray(mapa(ruta, 'J')[len(d['t']) - 1], float)/SJ
+    d = B.fotos(n, os.path.join(SP, n)); m = d['w'].astype(float); m /= m.sum()      # fotos.npz o bulto.npz
+    jf = np.asarray(d['J'][-1], float)/SJ
     k = np.searchsorted(x, jf, side='right') - 1
     parte = (k < len(sel)) & sel[np.minimum(k, len(sel) - 1)]
-    q0, j0, ml = R.reticula(*RETICULA['I_'], sj=SJ, sq=SQ)
+    q0, j0, ml = R.reticula(*RETICULA[familia(n)], sj=SJ, sq=SQ)
     assert np.allclose(ml/ml.sum(), m, rtol=1e-6, atol=0)
     a = np.where(sel)[0]
     return parte, m, np.angle(np.exp(1j*q0)), j0, 2*np.pi*(x[a[-1] + 1] - x[a[0]])*SJ
 
 
-def figura_origen():
+def figura_origen(n=None, destino=None, tam=0.1):
     """Figura de la Sección V.D del artículo (docs/articulo/figuras/nucleo_origen.pdf, 2026-12-10, rehecha el 2026-12-15):
-    para M_gas/M = 0.02 (I_M020), las partículas en el plano (r, p_r) en seis tiempos, con el gas que al final está en el
-    núcleo en naranja. Escribe también las cifras del texto."""
+    para M_gas/M = 0.02, las partículas en el plano (r, p_r) en seis tiempos, con el gas que al final está en el núcleo en
+    naranja. Escribe también las cifras del texto. Corrida n: por omisión la de B.FIGURAS (I6_M020, 10^6 partículas,
+    desde el 2026-12-18; antes I_M020). `destino`: la carpeta de salida (por omisión, la de las figuras del artículo).
+    `tam`: área de los puntos (2026-12-18, elegida por Erik: 0.1 con 10^6 partículas; con 0.05, la misma tinta que 0.4
+    con 124 384, queda moiré de las columnas de la retícula en el halo a t = 0; antes, con I_M020, era 0.4)."""
     import matplotlib; matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     from demo_eta import RAIZ
-    parte, m, q0, j0, area = nucleo_articulo('I_M020')
-    A = celda('I_M020'); W = m[parte].sum(); jm = (m*j0).sum()
-    print(f'  núcleo de I_M020: {W:.3f} del gas; con Q0 > 0: {m[parte][q0[parte] > 0].sum()/W:.3f}; con J0 < <J>: '
+    n = n or B.FIGURAS['B02q']
+    parte, m, q0, j0, area = nucleo_articulo(n)
+    A = celda(n); W = m[parte].sum(); jm = (m*j0).sum()
+    print(f'  núcleo de {n}: {W:.3f} del gas; con Q0 > 0: {m[parte][q0[parte] > 0].sum()/W:.3f}; con J0 < <J>: '
           f'{m[parte][j0[parte] < jm].sum()/W:.3f}; <J0> = {(m[parte]*j0[parte]).sum()/W/jm:.2f} <J>; '
           f'<F>/F_max = {(m[parte]**2).sum()/W/m.max():.3f} (nube {(m*m).sum()/m.max():.3f}); '
           f'área de las celdas / área de la región = {parte.sum()*A/area:.3f}')
@@ -486,19 +495,18 @@ def figura_origen():
     # naranja las del núcleo y en gris el resto, en las instantáneas más cercanas a múltiplos del período radial
     # 2 pi/kappa_0 de la órbita circular (las instantáneas van cada 10 unidades: desfase de hasta 0.26 rad), para que no
     # se vea la oscilación radial común. Ejes con dp = kappa_0 dr: las órbitas cercanas a la órbita circular son círculos.
-    ruta = os.path.join(SP, 'I_M020', 'bulto.npz')
-    d = np.load(ruta); t = d['t']; lw = B.colores(d['w'])
-    Rr, Pp, Jt = mapa(ruta, 'R'), mapa(ruta, 'P'), mapa(ruta, 'J')
-    e = B.exceso('I_M020'); a_ = np.where(e['sel'])[0]; J1, J2 = a_[0]*B.FRANJA*SJ, (a_[-1] + 1)*B.FRANJA*SJ
+    d = B.fotos(n, os.path.join(SP, n)); t = d['t']; lw = B.colores(d['w'])
+    Rr, Pp, Jt = d['R'], d['P'], d['J']
+    e = B.exceso(n); a_ = np.where(e['sel'])[0]; J1, J2 = a_[0]*B.FRANJA*SJ, (a_[-1] + 1)*B.FRANJA*SJ
     # Sin espacio de fases vacío a todas las escalas en J (2026-12-15, cifra "about one percent" de V.D): las celdas de
     # las partículas del núcleo con J_1 <= J <= x al final cubren el área 2 pi (x - J_1) de esa franja. (Los huecos que se
     # ven entre las partículas son las columnas de la retícula, cuyas celdas son hasta 30 veces más anchas en ángulo que
     # en acción: 2 J dQ/dJ = 33.5 J/sigma_J con 3200 x 200.)
     jf = np.asarray(Jt[len(t) - 1], float)
     for x in (0.005, 0.01, 0.02, 0.03, 0.045, J2/SJ):
-        n = np.sum(parte & (jf <= x*SJ))
-        print(f'  J_1 <= J <= {x:.3f} sigma_J: {n} partículas, área de sus celdas / área de la franja = '
-              f'{n*A/(2*np.pi*(x*SJ - J1)):.3f}')
+        cuantas = np.sum(parte & (jf <= x*SJ))
+        print(f'  J_1 <= J <= {x:.3f} sigma_J: {cuantas} partículas, área de sus celdas / área de la franja = '
+              f'{cuantas*A/(2*np.pi*(x*SJ - J1)):.3f}')
     R0, kap = 5.742, (0.5*(2.0 + np.sqrt(8.0)))**-3
     def rgba(base, a0, a1):
         c = np.zeros((len(lw), 4)); c[:, :3] = base; c[:, 3] = a0 + (a1 - a0)*np.clip((lw + 4)/4, 0, 1); return c
@@ -507,14 +515,14 @@ def figura_origen():
     dr = 3.2; dp = kap*dr
     plt.rcParams.update({'font.size': 9})
     fig, ax = plt.subplots(2, 3, figsize=(6.4, 4.6), layout='constrained', sharex=True, sharey=True)
-    for a, n in zip(ax.flat, (0, 1, 2, 4, 12, 113)):
-        k = int(np.argmin(np.abs(t - n*2*np.pi/kap)))
+    for a, vueltas in zip(ax.flat, (0, 1, 2, 4, 12, 113)):
+        k = int(np.argmin(np.abs(t - vueltas*2*np.pi/kap)))
         r, p = np.asarray(Rr[k]), np.asarray(Pp[k])
         dentro = m[parte][np.asarray(Jt[k], float)[parte] <= J2].sum()/W
-        print(f'  t/tau_1 = {t[k]/B.TAU1:6.2f}: desfase {kap*(t[k] - n*2*np.pi/kap):+.2f} rad, gas del núcleo con J <= J_2 '
+        print(f'  t/tau_1 = {t[k]/B.TAU1:6.2f}: desfase {kap*(t[k] - vueltas*2*np.pi/kap):+.2f} rad, gas del núcleo con J <= J_2 '
               f'= {dentro:.2f}')
-        a.scatter(r[~parte], p[~parte], c=cg[~parte], s=0.4, lw=0, rasterized=True)
-        a.scatter(r[parte], p[parte], c=cn[parte], s=0.4, lw=0, rasterized=True)
+        a.scatter(r[~parte], p[~parte], c=cg[~parte], s=tam, lw=0, rasterized=True)
+        a.scatter(r[parte], p[parte], c=cn[parte], s=tam, lw=0, rasterized=True)
         a.plot(R0, 0, '+', color='k', ms=6, mew=0.9)
         a.set_xlim(R0 - dr, R0 + dr); a.set_ylim(-dp, dp); a.set_box_aspect(1)
         a.text(0.04, 0.95, f'$t/\\tau_1 = {t[k]/B.TAU1:.2f}$', transform=a.transAxes, va='top', fontsize=8)
@@ -526,7 +534,8 @@ def figura_origen():
     fig.legend(handles=[Patch(color=NAR, label='gas in the core at the end'),
                         Patch(color=GRIS, alpha=0.55, label='rest of the gas')],
                loc='outside upper center', ncol=2, frameon=False, fontsize=8)
-    fig.savefig(os.path.join(RAIZ, 'docs', 'articulo', 'figuras', 'nucleo_origen.pdf'), dpi=300); plt.close(fig)
+    destino = destino or os.path.join(RAIZ, 'docs', 'articulo', 'figuras')
+    fig.savefig(os.path.join(destino, 'nucleo_origen.pdf'), dpi=300); plt.close(fig)
 
 
 if __name__ == '__main__':

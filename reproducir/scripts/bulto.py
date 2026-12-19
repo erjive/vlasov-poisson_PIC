@@ -32,6 +32,14 @@ BASE = os.path.join(EXE, 'demo_eta', 'bulto')
 SP = os.path.join(os.environ.get('VP_PIC_SP', os.path.join(os.path.dirname(RAIZ), 'VlasovPoisson_PIC_sp')),
                   'exe', 'rep', '12_nube')
 IMAGEN = {'B2q': 'I_M010', 'B02q': 'I_M020', 'B4q': 'I_M100'}
+# Desde el 2026-12-18 las figuras del espacio de fases (fig_fase, casimires.figura_origen, colas.fase_rapidez) usan el
+# mismo dato con 10^6 partículas: retícula 3200 x 1600 recortada a 1 004 640 (tanda "millon" de nube_L.py). Leen solo
+# las instantáneas de las figuras, de fotos.npz (nube_L.py fotos, en el cluster) o del bulto.npz por memmap (fotos()).
+FIGURAS = {'B2q': 'I6_M010', 'B02q': 'I6_M020', 'B4q': 'I6_M100'}
+# Desde el 2026-12-19 la Fig. 3 (fig_series) usa las seis nubes con 10^6 partículas en esa misma retícula: |h_1| de
+# <corrida>/armonicos.npz y D de <corrida>/campo.npz (nube_L.py medir, con campo_particulas), sin leer el bulto.npz. Con
+# las retículas de antes (400 x 25 en B0 y B1, 400 x 100, 3200 x 100 en B025h) las colas de D tras ~15 tau_1 eran ruido.
+SERIES = {'B0': 'I6_libre', 'B1': 'I6_M001', 'B2q': 'I6_M010', 'B02q': 'I6_M020', 'B025h': 'I6_M025', 'B4q': 'I6_M100'}
 PARDIR = os.path.join(RAIZ, 'reproducir', 'corridas', '12_demo_eta')
 PLANTILLA = os.path.join(RAIZ, 'reproducir', 'corridas', '09_autogravedad', 'sg__long_a0_1e-2.par')
 TFIN, DT, SALIDA = 10000, 0.05, 200
@@ -208,7 +216,7 @@ def dato_isocrono(n, reticula=None):
 
 
 def ruta(*p):
-    if p and p[0] in IMAGEN.values():
+    if p and (p[0] in IMAGEN.values() or p[0] in FIGURAS.values() or p[0] in SERIES.values()):
         return os.path.join(SP, *p)
     return os.path.join(BASE, *p)
 
@@ -328,8 +336,43 @@ def arreglo(n, clave):
     del zip (np.savez no comprime; como casimires.mapa). np.load no hace memmap de un .npz aunque se le pida (cargar): cada
     d['R'] lee el arreglo entero, 4 GB con 10^6 partículas y 1000 instantáneas (2026-12-18). Si el arreglo está
     comprimido, lo lee entero."""
+    return _memmap(ruta(n, 'bulto.npz'), clave)
+
+
+class _Filas:
+    """Las instantáneas (filas) de un arreglo (instantánea, partícula), indexadas con su número en la corrida completa
+    (negativo: desde la última), de un fotos.npz que tiene solo algunas o de un memmap del bulto.npz que las tiene todas.
+    Pedir una que no está es un error."""
+    def __init__(self, x, idx, nt):
+        self.x, self.nt = x, nt
+        self.pos = {int(m): i for i, m in enumerate(idx)}
+
+    def __getitem__(self, m):
+        m = int(m)
+        m = m + self.nt if m < 0 else m
+        if m not in self.pos:
+            raise KeyError(f'la instantánea {m} no está en fotos.npz: rehágalo con nube_L.py fotos')
+        return np.asarray(self.x[self.pos[m]])
+
+
+def fotos(n, carpeta=None):
+    """t, w, L y las filas R, P, Q, J (ver _Filas) de la corrida n, cuya carpeta es por omisión ruta(n) (2026-12-18): de
+    fotos.npz, las instantáneas de las figuras extraídas donde está el bulto.npz (nube_L.py fotos), si existe; si no, del
+    bulto.npz por memmap, sin leerlo entero."""
+    carpeta = carpeta or ruta(n)
+    f = os.path.join(carpeta, 'fotos.npz')
+    if os.path.exists(f):
+        d = np.load(f); t = d['t']
+        filas = {k: _Filas(d[k], d['idx'], len(t)) for k in 'RPQJ'}
+    else:
+        npz = os.path.join(carpeta, 'bulto.npz'); d = np.load(npz); t = d['t']
+        filas = {k: _Filas(_memmap(npz, k), range(len(t)), len(t)) for k in 'RPQJ'}
+    return dict(t=t, w=d['w'], L=d['L'] if 'L' in d.files else None, **filas)
+
+
+def _memmap(npz, clave):
+    """El arreglo `clave` del .npz sin comprimir npz como memmap de solo lectura (arreglo con la ruta completa)."""
     import zipfile, struct
-    npz = ruta(n, 'bulto.npz')
     with zipfile.ZipFile(npz) as z:
         inf = z.getinfo(clave + '.npy')
     if inf.compress_type != zipfile.ZIP_STORED:
@@ -682,29 +725,33 @@ def estado(solo=None):
     print(open(ruta('estado.txt')).read())
 
 
-def fig_fase():
+def fig_fase(imagen=None, destino=None, tam=0.1, tam_zoom=0.3, dpi=300):
     """Fig. 2 del artículo (docs/articulo/figuras/bulto_fase.pdf): espacio de fases (r, p_r) de tres nubes de la familia
     de referencia: se mezcla (B2q), deja un núcleo en reposo (B02q) y deja un núcleo que oscila (B4q). Desde el
     2026-12-08, con las corridas de IMAGEN (el mismo dato en la retícula 3200 x 200, 124 384 partículas, en lugar de
-    400 x 100). La última columna amplía el entorno del núcleo en la última instantánea (centro de masa de las
-    partículas de la región con exceso de exceso), o el de la órbita circular si no hay núcleo. Sin la elipse desde el
-    2026-11-29."""
+    400 x 100); desde el 2026-12-18, con las de FIGURAS (10^6 partículas), o las de `imagen` si se da. La última columna
+    amplía el entorno del núcleo en la última instantánea (centro de masa de las partículas de la región con exceso de
+    exceso), o el de la órbita circular si no hay núcleo. Sin la elipse desde el 2026-11-29. `destino`: la carpeta de
+    salida (por omisión, la de las figuras del artículo). `tam`, `tam_zoom`: área de los puntos (pt^2) en las cuatro
+    primeras columnas y en la ampliación; desde el 2026-12-19, 0.1 a 300 dpi como las Figs. 1 y 7 (antes 0.3 y 1.5 a
+    220 dpi, con 124 384 partículas)."""
     import matplotlib; matplotlib.use('Agg')
     import matplotlib.pyplot as plt
-    destino = os.path.join(RAIZ, 'docs', 'articulo', 'figuras')
+    imagen = imagen or FIGURAS
+    destino = destino or os.path.join(RAIZ, 'docs', 'articulo', 'figuras')
     plt.rcParams.update({'font.size': 9})
     R0, kap = 5.742, (0.5*(2.0 + np.sqrt(8.0)))**-3        # órbita circular y su frecuencia (L = 2)
     fig = plt.figure(figsize=(7.2, 4.9), layout='constrained')
     gs = fig.add_gridspec(3, 5)
     for i, n in enumerate(('B2q', 'B02q', 'B4q')):
-        d = np.load(ruta(IMAGEN[n], 'bulto.npz')); t = d['t']; c = colores(d['w']); orden = np.argsort(c)
-        print(f'{n}: {IMAGEN[n]}, {len(c)} partículas, Gamma = {gamma(n):.2f}')
+        d = fotos(imagen[n]); t = d['t']; c = colores(d['w']); orden = np.argsort(c)
+        print(f'{n}: {imagen[n]}, {len(c)} partículas, Gamma = {gamma(n):.2f}')
         R, P = d['R'], d['P']
         gam = gamma(n)
         for k, x in enumerate((0, 0.5*TAU1, 3*TAU1, t[-1])):
             a = fig.add_subplot(gs[i, k])
             m = int(np.argmin(np.abs(t - x)))
-            sc = a.scatter(R[m][orden], P[m][orden], c=c[orden], s=0.3, cmap='magma_r', vmin=-4, vmax=0, lw=0,
+            sc = a.scatter(R[m][orden], P[m][orden], c=c[orden], s=tam, cmap='magma_r', vmin=-4, vmax=0, lw=0,
                            rasterized=True)
             a.set_xlim(2, 16); a.set_ylim(-0.3, 0.3)
             if i == 0:
@@ -719,7 +766,7 @@ def fig_fase():
                 a.set_ylabel('$p_r$')
                 a.text(0.97, 0.95, f'$\\Gamma={gam:.2f}$', transform=a.transAxes, fontsize=7, va='top', ha='right')
             a.plot(R0, 0, '+', color='#0072B2', ms=5, mew=0.8)     # la órbita circular
-        ex = exceso(IMAGEN[n])
+        ex = exceso(imagen[n])
         if ex['mex'] > 0.01:                               # hay núcleo: se amplía su entorno
             sj = parametro(n, 'sr', 0.1)
             k = np.searchsorted(np.append(ex['x'], 6.0), d['J'][-1].astype(float)/sj, side='right') - 1
@@ -730,7 +777,8 @@ def fig_fase():
         else:                                              # no lo hay: el entorno de la órbita circular
             r0, p0 = float(R[-1][np.argmin(d['J'][-1])]), 0.0
         a = fig.add_subplot(gs[i, 4])
-        a.scatter(R[-1][orden], P[-1][orden], c=c[orden], s=1.5, cmap='magma_r', vmin=-4, vmax=0, lw=0, rasterized=True)
+        a.scatter(R[-1][orden], P[-1][orden], c=c[orden], s=tam_zoom, cmap='magma_r', vmin=-4, vmax=0, lw=0,
+                  rasterized=True)
         a.plot(R0, 0, '+', color='#0072B2', ms=6, mew=0.9)
         a.set_xlim(r0 - 1.2, r0 + 1.2); a.set_ylim(p0 - 0.08, p0 + 0.08)
         a.tick_params(labelsize=6); a.yaxis.tick_right()
@@ -739,7 +787,7 @@ def fig_fase():
         if i == 2:
             a.set_xlabel('$r$')
     fig.colorbar(sc, ax=fig.axes, label='$\\log_{10}$ of the relative mass', shrink=0.7, pad=0.06)
-    fig.savefig(os.path.join(destino, 'bulto_fase.pdf'), dpi=220); plt.close(fig)
+    fig.savefig(os.path.join(destino, 'bulto_fase.pdf'), dpi=dpi); plt.close(fig)
 
 
 def fig_transicion():
@@ -779,32 +827,36 @@ def fig_transicion():
     return filas
 
 
-def articulo():
-    """Figuras de la Sección 6 de las notas, en docs/articulo/figuras/: bulto_fase.pdf (fig_fase), bulto_series.pdf
-    (|h_1| y fluctuación del potencial de la familia de referencia), bulto_estado.pdf (fig_estado) y bulto_transicion.pdf
-    (|h_1| tardío y densidad máxima frente a mu, todas las familias)."""
+def serie(n, millon=True):
+    """(t, |h_1|/h_0, t de D, D) de la nube n de la Fig. 3: de su corrida con 10^6 partículas (SERIES: armonicos.npz y
+    campo.npz) o, con millon=False, de la de esta carpeta (bulto.npz y campo_particulas)."""
+    if millon and n in SERIES:
+        a = np.load(ruta(SERIES[n], 'armonicos.npz')); c = np.load(ruta(SERIES[n], 'campo.npz'))
+        return a['t'], np.abs(a['hk'][:, 1]/a['hk'][:, 0].real), c['t'], c['D']
+    d = cargar(n); tc, Dc = campo_particulas(n)
+    return d['t'], np.abs(np.asarray(d['hk'])[:, 1]), tc, Dc
+
+
+def fig_series(destino=None, millon=True):
+    """Fig. 3 del artículo (docs/articulo/figuras/bulto_series.pdf): envolvente de |h_1| y de la fluctuación D del
+    potencial del gas para cinco masas de la familia de referencia y sin autogravedad. Desde el 2026-12-19 con las corridas
+    de 10^6 partículas (SERIES); con millon=False, con las de antes (la mejor retícula de cada masa)."""
     import matplotlib; matplotlib.use('Agg')
     import matplotlib.pyplot as plt
-    destino = os.path.join(RAIZ, 'docs', 'articulo', 'figuras')
+    destino = destino or os.path.join(RAIZ, 'docs', 'articulo', 'figuras')
     plt.rcParams.update({'font.size': 9})
-    # 1. Espacio de fases (r, p_r) de tres nubes.
-    fig_fase()
-    # 2. |h_1| y fluctuación del potencial propio, cinco masas de la familia de referencia (la mejor retícula de cada una).
     sel = ['B1', 'B2q', 'B02q', 'B025h', 'B4q']
     gams = {n: gamma(n) for n in sel}
     cmap = plt.get_cmap('viridis')
     fig, ax = plt.subplots(1, 2, figsize=(7.2, 3.4), layout='constrained')
-    d = cargar('B0'); t = d['t']
-    ax[0].semilogy(t/TAU1, envolvente(np.abs(np.asarray(d['hk'])[:, 1]), t), 'k--', lw=1.0, label='no self-gravity')
-    tc, Dc = campo_particulas('B0')
+    t, h1, tc, Dc = serie('B0', millon)
+    ax[0].semilogy(t/TAU1, envolvente(h1, t), 'k--', lw=1.0, label='no self-gravity')
     ax[1].semilogy(tc/TAU1, envolvente(Dc, tc), 'k--', lw=1.0)
     tonos = dict(zip(sel, cmap(np.linspace(0.08, 0.86, len(sel)))))
     for n in sel:
         col = tonos[n]
-        d = cargar(n); t = d['t']
-        ax[0].semilogy(t/TAU1, envolvente(np.abs(np.asarray(d['hk'])[:, 1]), t), color=col, lw=1.0,
-                       label=f'$\\Gamma={gams[n]:.2f}$')
-        tc, Dc = campo_particulas(n)
+        t, h1, tc, Dc = serie(n, millon)
+        ax[0].semilogy(t/TAU1, envolvente(h1, t), color=col, lw=1.0, label=f'$\\Gamma={gams[n]:.2f}$')
         ax[1].semilogy(tc/TAU1, envolvente(Dc, tc), color=col, lw=1.0)
     ax[0].set_ylabel('$|h_1|/h_0$'); ax[0].set_ylim(1e-5, 2)
     ax[1].set_ylabel('$\\|\\Phi_{gas}-\\langle\\Phi_{gas}\\rangle\\|/\\max|\\langle\\Phi_{gas}\\rangle|$')
@@ -818,6 +870,20 @@ def articulo():
     for a, l in zip(ax, 'ab'):
         a.text(0.97, 0.95, f'({l})', transform=a.transAxes, ha='right', va='top')
     fig.savefig(os.path.join(destino, 'bulto_series.pdf')); plt.close(fig)
+
+
+def articulo():
+    """Figuras de la Sección 6 de las notas, en docs/articulo/figuras/: bulto_fase.pdf (fig_fase), bulto_series.pdf
+    (|h_1| y fluctuación del potencial de la familia de referencia), bulto_estado.pdf (fig_estado) y bulto_transicion.pdf
+    (|h_1| tardío y densidad máxima frente a mu, todas las familias)."""
+    import matplotlib; matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    destino = os.path.join(RAIZ, 'docs', 'articulo', 'figuras')
+    plt.rcParams.update({'font.size': 9})
+    # 1. Espacio de fases (r, p_r) de tres nubes.
+    fig_fase()
+    # 2. |h_1| y fluctuación del potencial propio, cinco masas de la familia de referencia (fig_series).
+    fig_series()
     # 3. Estado tardío: perfil de densidad promediada en ángulo junto a la órbita circular.
     fig_estado()
     # 4. Cambio con la masa, todas las familias (Fig. 8).

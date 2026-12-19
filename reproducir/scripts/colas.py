@@ -650,18 +650,29 @@ def _mapa_colores():
     return ListedColormap(plt.get_cmap('magma_r')(np.linspace(0.12, 1.0, 256)))
 
 
-def fase_rapidez():
+# Corridas de la Fig. 11 (fase_formas): forma -> (corrida, N_J, N_Q). Las de 10^6 partículas desde el 2026-12-19; antes,
+# las de 3200 x 100 y 6400 x 200 (FASE_FORMAS_124K).
+FASE_FORMAS = {'p4': ('H6_p4_100', 3200, 1600), 'h05': ('H6_h05_100', 3200, 1600),
+               'anillo': ('H6_anillo_100', 6400, 1600), 'meseta': ('H6_meseta_100', 6400, 1600)}
+FASE_FORMAS_124K = {'p4': ('H_p4_100', 3200, 100), 'h05': ('H_h05_100', 3200, 100),
+                    'anillo': ('H2_anillo_100', 6400, 200), 'meseta': ('H2_meseta_100', 6400, 200)}
+
+
+def fase_rapidez(n=None, destino=None, tam=0.1, dpi=300):
     """Fig. 10 del artículo (docs/articulo/figuras/rapidez_fase.pdf), desde el 2026-12-15 en lugar de rapidez_zeta.pdf
     (bulto.fig_zeta, plano zeta): la nube de referencia con Gamma = 0.11 (I_M010, 3200 x 200, la de la Fig. 2) en el plano
     (r, p_r), en las instantáneas más cercanas a múltiplos del período radial de la órbita circular cerca de t = 0, 1, 3 y
     10 tau_1. Arriba, la mezcla exacta sin autogravedad de las mismas partículas (Q = Q_0 + Omega(J) t en el isócrono);
     abajo, la simulación. Color: logaritmo de la masa relativa, como en la Fig. 2. La línea discontinua es J = <J>/8, la
-    región cuya masa da el texto de VI.C (antes |zeta| < 0.5 <J>^(1/2)). Imprime esa masa."""
+    región cuya masa da el texto de VI.C (antes |zeta| < 0.5 <J>^(1/2)). Imprime esa masa. Corrida n: por omisión la de
+    B.FIGURAS (I6_M010, 10^6 partículas en 3200 x 1600, desde el 2026-12-18), leída con B.fotos. `destino`: la carpeta de
+    salida (por omisión, la de las figuras del artículo). `tam`: área de los puntos (pt^2); desde el 2026-12-19, 0.1 a
+    300 dpi como las Figs. 1 y 7 (antes 0.3 a 250 dpi, con 124 384 partículas)."""
     import matplotlib; matplotlib.use('Agg')
     import matplotlib.pyplot as plt
-    n = 'I_M010'; ruta = os.path.join(SP, n, 'bulto.npz'); d = np.load(ruta)
+    n = n or B.FIGURAS['B2q']; d = B.fotos(n, os.path.join(SP, n))                     # fotos.npz o bulto.npz
     t, w = d['t'], d['w'].astype(float)
-    Q0, J0, w0 = R.reticula(3200, 200, sj=SJ, sq=SQ)[:3]
+    Q0, J0, w0 = R.reticula(3200, 1600 if n.startswith('I6_') else 200, sj=SJ, sq=SQ)[:3]
     assert len(w) == len(Q0) and np.allclose(w/w.sum(), w0/w0.sum(), rtol=1e-6), n
     r0, p0 = rp_isocrono(J0, Q0)
     print(f'  {n}: |r - r_PIC(0)| max = {np.abs(r0 - d["R"][0]).max():.1e}, |p - p_PIC(0)| max = {np.abs(p0 - d["P"][0]).max():.1e}')
@@ -677,32 +688,34 @@ def fase_rapidez():
     for j, x in enumerate((0, 1, 3, 10)):
         k = _strobo(t, x, tau)
         rl, pl = rp_isocrono(J0, Q0 + (J0 + c)**-3*t[k])
-        _fase_panel(ax[0, j], rl, pl, lw, cm, 0.3, jc=jm/8)
-        sc = _fase_panel(ax[1, j], d['R'][k], d['P'][k], lw, cm, 0.3, jc=jm/8)
+        _fase_panel(ax[0, j], rl, pl, lw, cm, tam, jc=jm/8)
+        sc = _fase_panel(ax[1, j], d['R'][k], d['P'][k], lw, cm, tam, jc=jm/8)
         ax[0, j].set_title(f'$t/\\tau_1 = {t[k]/tau:.2f}$', fontsize=8)
         ax[1, j].set_xlabel('$r$')
     for a, rot in zip(ax[:, 0], ('no self-gravity', 'self-gravity')):
         a.set_ylabel(rot + '\n$p_r$')
     fig.colorbar(sc, ax=ax, label='$\\log_{10}$ of the relative mass', shrink=0.8, pad=0.02)
-    sal = os.path.join(R.RAIZ, 'docs', 'articulo', 'figuras', 'rapidez_fase.pdf')
-    fig.savefig(sal, dpi=250); plt.close(fig)
+    sal = os.path.join(destino or os.path.join(R.RAIZ, 'docs', 'articulo', 'figuras'), 'rapidez_fase.pdf')
+    fig.savefig(sal, dpi=dpi); plt.close(fig)
     print('escrita', sal)
 
 
-def fase_formas():
+def fase_formas(destino=None, reticula=None, tam=0.1, dpi=300):
     """Fig. 11 del artículo (docs/articulo/figuras/rapidez_formas_fase.pdf), desde el 2026-12-15 en lugar de
     rapidez_formas.pdf (zeta_formas, plano zeta): las cuatro formas distintas de la nube de referencia con Gamma ~ 0.1, las
     mismas corridas que zeta_formas, en el plano (r, p_r) como fase_rapidez. Columnas: t = 0, y las instantáneas más
     cercanas a múltiplos del período radial cerca de 3 y 10 tau_1 (el de cada forma), sin autogravedad (mezcla exacta de
     las mismas partículas) y con ella. Imprime el borde interior del gas: la acción por debajo de la cual queda 1e-4 de la
     masa, sin autogravedad y con ella en t = 3, 10 tau_1 y al final, y la menor acción de las partículas. La línea
-    discontinua es el borde interior del dato inicial, J = J_e (borde_inicial)."""
+    discontinua es el borde interior del dato inicial, J = J_e (borde_inicial). `reticula`: forma -> (corrida, N_J, N_Q);
+    por omisión FASE_FORMAS (las corridas H6_, ~10^6 partículas en (3200 | 6400) x 1600 hasta 11 tau_1, desde el
+    2026-12-19; antes FASE_FORMAS_124K). `tam`: área de los puntos (pt^2); 0.1 a 300 dpi como las Figs. 1 y 7 (antes
+    0.3 a 250 dpi)."""
     import matplotlib; matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     formas = ('p4', 'h05', 'anillo', 'meseta')
     corrida = {f: dict((n, g) for g, n in ALTA[f])[f'H_{f}_100'] for f in formas}
-    reticula = {'p4': ('H_p4_100', 3200, 100), 'h05': ('H_h05_100', 3200, 100),
-                'anillo': ('H2_anillo_100', 6400, 200), 'meseta': ('H2_meseta_100', 6400, 200)}
+    reticula = reticula or FASE_FORMAS
     c = R.c_de_L(L0); cm = _mapa_colores()
     def borde(J, ww, q=1e-4):
         o = np.argsort(J); return J[o][np.searchsorted(np.cumsum(ww[o]), q)]/SJ
@@ -711,7 +724,7 @@ def fase_formas():
     for i, f in enumerate(formas):
         (n, nj, nq), pf = reticula[f], F.TODAS[f][0]
         Q0, J0, w0 = R.reticula(nj, nq, sj=SJ, sq=SQ, perfil=pf)[:3]
-        ruta = os.path.join(SP, n, 'bulto.npz'); d = np.load(ruta)
+        d = B.fotos(n, os.path.join(SP, n))                 # fotos.npz o bulto.npz por memmap, sin leerlo entero
         t, w = d['t'], d['w'].astype(float)
         assert len(w) == len(Q0) and np.allclose(w/w.sum(), w0/w0.sum(), rtol=1e-6), n
         tau = float(np.load(os.path.join(SP, n, 'medidas.npz'))['tau'])
@@ -725,23 +738,23 @@ def fase_formas():
         print(f'  {n}: Gamma = {corrida[f]:.3f}, tau_1 = {tau:.0f}; borde interior (1e-4 de la masa, en sigma_J): sin '
               f'autogravedad {borde(J0, w):.3f}; con ella ' + ', '.join(linea), flush=True)
         je = borde_inicial(f)*SJ
-        sc = _fase_panel(ax[i, 0], Rs[0], Ps[0], lw, cm, 0.3, jc=je)
+        sc = _fase_panel(ax[i, 0], Rs[0], Ps[0], lw, cm, tam, jc=je)
         for j, x in enumerate((3, 10)):
             k = _strobo(t, x, tau)
             rl, pl = rp_isocrono(J0, Q0 + (J0 + c)**-3*t[k])
-            _fase_panel(ax[i, 1 + 2*j], rl, pl, lw, cm, 0.3, jc=je)
-            _fase_panel(ax[i, 2 + 2*j], Rs[k], Ps[k], lw, cm, 0.3, jc=je)
+            _fase_panel(ax[i, 1 + 2*j], rl, pl, lw, cm, tam, jc=je)
+            _fase_panel(ax[i, 2 + 2*j], Rs[k], Ps[k], lw, cm, tam, jc=je)
             if i == 0:
                 ax[i, 1 + 2*j].set_title(f'$t\\approx {x}\\tau_1$, no self-gravity', fontsize=7)
                 ax[i, 2 + 2*j].set_title(f'$t\\approx {x}\\tau_1$, self-gravity', fontsize=7)
         ax[i, 0].set_ylabel(f'{ROTULO[f]}\n$\\Gamma = {corrida[f]:.2f}$\n$p_r$', fontsize=7)
-        del d, Js, Rs, Ps                                # el bulto.npz del anillo pesa 4.5 GB
+        del d, Js, Rs, Ps
     ax[0, 0].set_title('$t = 0$', fontsize=7)
     for a in ax[-1]:
         a.set_xlabel('$r$')
     fig.colorbar(sc, ax=ax, label='$\\log_{10}$ of the relative mass', shrink=0.6, pad=0.02)
-    sal = os.path.join(R.RAIZ, 'docs', 'articulo', 'figuras', 'rapidez_formas_fase.pdf')
-    fig.savefig(sal, dpi=250); plt.close(fig)
+    sal = os.path.join(destino or os.path.join(R.RAIZ, 'docs', 'articulo', 'figuras'), 'rapidez_formas_fase.pdf')
+    fig.savefig(sal, dpi=dpi); plt.close(fig)
     print('escrita', sal)
 
 
